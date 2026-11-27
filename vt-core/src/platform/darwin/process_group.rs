@@ -26,20 +26,21 @@ const PROC_FLAG_INEXIT: u32 = 4;
 const PROC_PGRP_ONLY: u32 = 2;
 
 /// Reads the members and state of a process group. A process reaped during the read is not in the
-/// result.
+/// result. The short information is read, because the system refuses the full information of a
+/// setuid member to the user of the session (core docs/spec/process-list.md#members).
 pub fn members(group: i32) -> Result<Vec<Member>, String> {
     Ok(listed(
         PROC_PGRP_ONLY,
         group as u32,
         &format!("process group {group}"),
         &format!("group {group}"),
-        info,
+        short_info,
     )?
     .into_iter()
     .map(|(pid, info)| Member {
         pid,
-        zombie: info.pbi_status == libc::SZOMB,
-        exiting: info.pbi_flags & PROC_FLAG_INEXIT != 0,
+        zombie: info.pbsi_status == libc::SZOMB,
+        exiting: info.pbsi_flags & PROC_FLAG_INEXIT != 0,
     })
     .collect())
 }

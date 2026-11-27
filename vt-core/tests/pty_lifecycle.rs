@@ -543,6 +543,36 @@ fn process_group_members_report_running_and_ended_processes() {
     assert_eq!(members(group), Ok(vec![]));
 }
 
+/// `/usr/bin/top` is setuid root, so the system refuses the full BSD information of its process to the user of the
+/// session (core docs/spec/process-list.md#members). The group of a setuid member is read without that check, so the
+/// read of its group succeeds and the member is listed.
+#[test]
+fn process_group_members_read_a_setuid_member() {
+    use soksak_sidecar_vt_core::platform::darwin::process_group::{Member, members};
+    use std::os::unix::process::CommandExt;
+    let _test_lock = LIFECYCLE_LOCK.blocking_lock();
+    let _native_test_lock = native_pty_test_lock();
+    let mut child = std::process::Command::new("/usr/bin/top")
+        .args(["-l", "0", "-s", "100"])
+        .stdout(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("top must start");
+    let group = child.id() as i32;
+    let listed = members(group);
+    child.kill().expect("top must end");
+    child.wait().expect("top must be reaped");
+    assert_eq!(
+        listed,
+        Ok(vec![Member {
+            pid: group,
+            zombie: false,
+            exiting: false
+        }]),
+        "the setuid member of the group was not read"
+    );
+}
+
 /// When a shell ends with unread PTY output, the kernel closes the slave and waits for the output
 /// to drain. During that wait the shell is exiting, not a zombie, and macOS answers signals to its
 /// group with EPERM.
