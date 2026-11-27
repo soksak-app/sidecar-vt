@@ -1,5 +1,6 @@
 # Changelog
 
+- S184: The Korean checklist holds the entries S180, S181 and S182 of the English checklist.
 - S225: The members of a process group are read with `PROC_PIDT_SHORTBSDINFO`, so the read of a group whose member is a setuid program no longer fails with `EPERM`.
 - S313: A surface without image, such as the background session of a hidden tab, sends `{event: "activity", activity}` with the activity level of its session after each `program.state` of an open without image and at each change, so core has the activity of a hidden tab (core F1877).
 - S312: An owned session gives its program state by the one rule of the terminal page and the background session: an `error` record gives `idle`, and records without a state send `null` after a state, instead of keeping the state sent last (core F1876).

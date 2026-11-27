@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S184: 한국어 체크리스트가 영어 체크리스트의 S180, S181, S182 항목을 가진다.
 - S225: process group의 member를 `PROC_PIDT_SHORTBSDINFO`로 읽는다. 그래서 member가 setuid program인 group을 읽어도 더는 `EPERM`으로 실패하지 않는다.
 - S313: 숨은 탭의 background session처럼 image 없는 표면은 image 없는 open의 각 `program.state` 뒤와 바뀔 때마다 session의 activity 수준을 `{event: "activity", activity}`로 보내므로 core가 숨은 탭의 activity를 가진다(core F1877).
 - S312: owned session은 terminal page와 background session의 한 규칙으로 program 상태를 준다. 마지막으로 보낸 상태를 유지하지 않고, `error` record는 `idle`을 주며 상태가 없는 record는 상태 뒤에 `null`을 보낸다(core F1876).
