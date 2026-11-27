@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +39,7 @@ for (const contractCase of cases) {
         '[build-dependencies]\nserde_json = "1"\npkg-config = "0.3"\n',
     );
     await mkdir(join(crate, "src"));
-    await writeFile(join(crate, "src/main.rs"), "fn main() {}\n");
+    await copyFile(join(repository, "tests/fixtures/build-script/main.rs"), join(crate, "src/main.rs"));
     await writeFile(join(crate, "build.rs"), buildScript);
     if (contractCase.declaration !== null) {
       await writeFile(join(crate, "sidecar.json"), contractCase.declaration);

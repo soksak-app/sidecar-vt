@@ -131,14 +131,14 @@ async fn run_case(case: &Value) -> Vec<String> {
     )
     .expect("write the output of the case");
     let program = directory.path().join("wheel-program");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nstty raw -echo\ncat '{}'\nprintf '\\033]9;{READY_NOTICE}\\007'\ngot=\nwhile :; do\n  byte=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n  if [ \"$byte\" = 5a ]; then printf '\\033]9;{GOT}%s\\007' \"$got\"; got=; else got=\"$got$byte\"; fi\ndone\n",
-            output_file.display()
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/wheel-program.sh"
         ),
+        &program,
     )
-    .expect("write the program");
+    .expect("copy the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make the program executable");
     let options = Options::service(directory.path().join("logs"), "wheel".to_string());

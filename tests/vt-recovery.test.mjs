@@ -52,7 +52,7 @@ test("VT recovery waits for a ready line that the service writes after several s
   const fixture = await mkdtemp(join(tmpdir(), "vt-recovery-slow-"));
   t.after(() => rm(fixture, { recursive: true, force: true }));
   const service = join(fixture, "slow-service");
-  // Fake service that publishes the endpoint after 6 seconds. It has no socket, so the check
+  // Scripted service that publishes the endpoint after 6 seconds. It has no socket, so the check
   // must fail at the connection step.
   await writeFile(service, `#!${process.execPath}
 const { writeFileSync } = require("node:fs");

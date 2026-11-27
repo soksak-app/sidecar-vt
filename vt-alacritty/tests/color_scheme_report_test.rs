@@ -28,10 +28,6 @@ fn all_levels_policy(directory: &std::path::Path) -> std::path::PathBuf {
     file
 }
 
-/// The program of the session. It sets mode 2031, waits for the nine bytes of a color scheme report, then asks the
-/// background with OSC 11, as a program that repaints on the report does, and reads its input until the session ends.
-const PROGRAM: &str = "#!/bin/sh\nstty raw -echo\nprintf '\\033[?2031h'\ndd bs=1 count=9 >/dev/null 2>&1\nprintf '\\033]11;?\\033\\\\'\nexec cat >/dev/null\n";
-
 /// The answer of the host that it presented image `image` of the view, which the configure of the session declares with
 /// generation 1 and raster 1.
 fn consumed(image: u64) -> String {
@@ -88,7 +84,14 @@ const LIGHT_BACKGROUND_HEX: &str = "1b5d31313b7267623a663766372f663766372f663566
 async fn a_theme_change_reports_the_scheme_before_the_program_asks_the_new_background() {
     let directory = tempfile::tempdir().expect("create the folder of the test");
     let program = directory.path().join("scheme-program");
-    std::fs::write(&program, PROGRAM).expect("write the program");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/scheme-program.sh"
+        ),
+        &program,
+    )
+    .expect("copy the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make the program executable");
     let mut options = Options::service(directory.path().join("logs"), "scheme".to_string());

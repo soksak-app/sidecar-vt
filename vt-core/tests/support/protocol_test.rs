@@ -28,13 +28,13 @@ fn render_metadata_requires_the_diagnostic_feature_and_startup_trace_directory()
     );
 }
 
-pub struct FakeEngine {
+pub struct ScriptedEngine {
     cols: u16,
     rows: u16,
     content: String,
 }
 
-impl FakeEngine {
+impl ScriptedEngine {
     pub fn new() -> Self {
         Self {
             cols: 80,
@@ -44,7 +44,7 @@ impl FakeEngine {
     }
 }
 
-impl Engine for FakeEngine {
+impl Engine for ScriptedEngine {
     fn screen_rows(
         &self,
         _screen: crate::protocol::RowScreen,
@@ -170,7 +170,7 @@ impl Engine for FakeEngine {
 use crate::pty::{WriteCompletion, WriteOrigin, write_completed};
 #[path = "session_port_test.rs"]
 mod session_port;
-use session_port::FakeSessionPort;
+use session_port::ScriptedSessionPort;
 
 #[test]
 fn mouse_drag_motion_uses_the_owner_latched_at_press() {
@@ -237,8 +237,8 @@ async fn previous_client_eof_preserves_new_attachment_output() {
         request_lines(reader),
         output.clone(),
         ServeOptions {
-            engine_factory: Arc::new(|| Box::new(FakeEngine::new())),
-            session_port_factory: Arc::new(|| Arc::new(FakeSessionPort::new())),
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
             owner_close: None,
             registry: Some(PersistentRegistry::new()),
             owner: "test-owner".to_string(),
@@ -615,8 +615,8 @@ async fn a_surface_reopened_after_its_closed_notice_is_not_a_stale_attachment() 
         request_lines(input.as_bytes()),
         output,
         ServeOptions {
-            engine_factory: Arc::new(|| Box::new(FakeEngine::new())),
-            session_port_factory: Arc::new(|| Arc::new(FakeSessionPort::new())),
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
             owner_close: None,
             registry: Some(PersistentRegistry::new()),
             owner: "test-owner".to_string(),
@@ -672,7 +672,7 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
             crate::events::test_support::TestEvents::new().handle(),
         ));
         let serving = tokio::spawn(serve_with_registry(
-            Arc::new(|| Box::new(FakeEngine::new()) as Box<dyn Engine>),
+            Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>),
             BufReader::new(service_read),
             crate::protocol::SocketOutput(service_write),
             Arc::new(move || {
@@ -738,7 +738,7 @@ async fn close_owner_closes_open_pty_surfaces_without_error() {
         let port_pty = Arc::clone(&pty);
         let close_pty = Arc::clone(&pty);
         let serving = tokio::spawn(serve_with_registry(
-            Arc::new(|| Box::new(FakeEngine::new()) as Box<dyn Engine>),
+            Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>),
             BufReader::new(service_read),
             crate::protocol::SocketOutput(service_write),
             Arc::new(move || {
@@ -834,8 +834,8 @@ async fn a_surface_reopened_after_its_close_request_is_not_a_stale_attachment() 
         request_lines(input.as_bytes()),
         output,
         ServeOptions {
-            engine_factory: Arc::new(|| Box::new(FakeEngine::new())),
-            session_port_factory: Arc::new(|| Arc::new(FakeSessionPort::new())),
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
             owner_close: None,
             registry: Some(PersistentRegistry::new()),
             owner: "test-owner".to_string(),
@@ -877,8 +877,8 @@ async fn a_surface_message_after_its_owner_close_is_not_a_stale_attachment() {
         request_lines(input.as_bytes()),
         output,
         ServeOptions {
-            engine_factory: Arc::new(|| Box::new(FakeEngine::new())),
-            session_port_factory: Arc::new(|| Arc::new(FakeSessionPort::new())),
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
             owner_close: Some(Arc::new(|| Ok(()))),
             registry: Some(PersistentRegistry::new()),
             owner: "test-owner".to_string(),
@@ -914,7 +914,7 @@ async fn a_surface_message_after_its_owner_close_is_not_a_stale_attachment() {
 /// answer is that the loop waits for the close of that action (S20, core F61).
 async fn assert_closed_answer_follows_the_session_close(registry: Option<Arc<PersistentRegistry>>) {
     use tokio::io::AsyncWriteExt;
-    let port = Arc::new(FakeSessionPort::new());
+    let port = Arc::new(ScriptedSessionPort::new());
     let calls = Arc::clone(&port.calls);
     let (sender, mut receiver) = mpsc::channel(64);
     let (mut client, reader) = tokio::io::duplex(4096);
@@ -922,7 +922,7 @@ async fn assert_closed_answer_follows_the_session_close(registry: Option<Arc<Per
         request_lines(reader),
         OutputSink::direct(test_connection(sender)),
         ServeOptions {
-            engine_factory: Arc::new(|| Box::new(FakeEngine::new())),
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
             session_port_factory: Arc::new(move || Arc::clone(&port) as Arc<dyn SessionPort>),
             owner_close: None,
             registry,

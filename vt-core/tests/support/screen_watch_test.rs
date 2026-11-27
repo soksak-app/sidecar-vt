@@ -6,14 +6,14 @@ async fn fixture_with_port() -> (
     tokio::io::DuplexStream,
     WatchLines,
     tokio::task::JoinHandle<std::io::Result<()>>,
-    Arc<FakeSessionPort>,
+    Arc<ScriptedSessionPort>,
 ) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("watched".into(), calls));
+    let port = Arc::new(ScriptedSessionPort::new("watched".into(), calls));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine = Arc::new(|| {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.cursor_at_end = true;
         engine.feed(b"WATCH-MARKER");
         Box::new(engine) as Box<dyn Engine>

@@ -267,11 +267,14 @@ fn open_lines(open: Value) -> Vec<Value> {
 /// input ends, and returns its path.
 fn argument_program(directory: &std::path::Path) -> std::path::PathBuf {
     let program = directory.join("argument-program");
-    std::fs::write(
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/argument-program.sh"
+        ),
         &program,
-        "#!/bin/sh\nprintf '\\033]9;argv-%s-%s\\007' \"$#\" \"$*\"\nexec cat\n",
     )
-    .expect("write the program");
+    .expect("copy the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make the program executable");
     program

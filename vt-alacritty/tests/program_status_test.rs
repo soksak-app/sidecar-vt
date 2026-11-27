@@ -224,8 +224,6 @@ mod session {
     use std::sync::Arc;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 
-    const PROGRAM: &str = "#!/bin/sh\nstty raw -echo\nprintf '\\033]7501;?\\007'\nanswer=$(dd bs=1 count=9 2>/dev/null | od -An -tx1 | tr -d ' \\n')\nprintf '\\033]2;answer %s\\007' \"$answer\"\nprintf '\\007'\nprintf '\\033]9;4;1;50\\007'\nprintf '\\033]9;Approval requested\\007'\nprintf '\\033]7501;state=blocked:kind=permission:app=agent\\033\\\\'\ndd bs=1 count=1 >/dev/null 2>&1\nprintf '\\033]7501;state=working:app=agent\\033\\\\'\nexec cat >/dev/null\n";
-
     async fn next_body(lines: &mut Lines<BufReader<DuplexStream>>) -> Value {
         let line = lines
             .next_line()
@@ -248,7 +246,14 @@ mod session {
     async fn a_program_answers_its_query_calls_waits_and_works_again() {
         let directory = tempfile::tempdir().expect("create the folder of the test");
         let program = directory.path().join("agent");
-        std::fs::write(&program, PROGRAM).expect("write the program");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/programs/status-program.sh"
+            ),
+            &program,
+        )
+        .expect("copy the program");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("make the program executable");
         let options = Options::service(directory.path().join("logs"), "status".to_string());

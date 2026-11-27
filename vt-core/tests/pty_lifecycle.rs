@@ -643,7 +643,14 @@ async fn a_write_waiting_for_the_child_does_not_block_the_runtime() {
     let _native_test_lock = native_pty_test_lock();
     let dir = tempfile::tempdir().expect("temporary directory must be created");
     let script = dir.path().join("sleeper");
-    std::fs::write(&script, "#!/bin/sh\nsleep 3\n").expect("script must be written");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/sleep-3.sh"
+        ),
+        &script,
+    )
+    .expect("script must be copied");
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("script must be executable");
     let port = Arc::new(LocalSessionPort::new_with_owner(
@@ -729,7 +736,14 @@ async fn a_close_ends_a_write_that_waits_for_the_child() {
     let _native_test_lock = native_pty_test_lock();
     let dir = tempfile::tempdir().expect("temporary directory must be created");
     let script = dir.path().join("sleeper");
-    std::fs::write(&script, "#!/bin/sh\nsleep 30\n").expect("script must be written");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/sleep-30.sh"
+        ),
+        &script,
+    )
+    .expect("script must be copied");
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("script must be executable");
     let port = Arc::new(LocalSessionPort::new_with_owner(

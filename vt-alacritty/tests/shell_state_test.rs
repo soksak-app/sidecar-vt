@@ -29,14 +29,14 @@ async fn run_case(output: &str) -> (Vec<Value>, bool, Value) {
     let output_file = directory.path().join("output");
     std::fs::write(&output_file, output).expect("write the output of the case");
     let program = directory.path().join("state-program");
-    std::fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nstty raw -echo\ncat '{}'\nprintf '\\033]9;{END_NOTICE}\\007'\nexec cat >/dev/null\n",
-            output_file.display()
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/state-program.sh"
         ),
+        &program,
     )
-    .expect("write the program");
+    .expect("copy the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make the program executable");
     let options = Options::service(directory.path().join("logs"), "state".to_string());

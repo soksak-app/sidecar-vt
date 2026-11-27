@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use soksak_sidecar_vt_core::frame::fault;
 use soksak_sidecar_vt_core::frame::{Frame, metrics};
 use soksak_sidecar_vt_core::process_list::Processes;
-/// Serve contract integration tests that use a fake daemon
+/// Serve contract integration tests that use a scripted daemon
 use soksak_sidecar_vt_core::protocol::{
     Cell, Cursor, CursorShape, DaemonEvent, Engine, EngineEvent, Modes, OutputSubmissionObserver,
     OutputSubmissionStage, PersistentOwner, PersistentRegistry, Screen, SessionPort, ShellRequest,
@@ -81,7 +81,7 @@ const RED_PNG: [u8; 71] = [
     132, 1, 17, 247, 3, 253, 227, 197, 245, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
-struct MockEngine {
+struct ScriptedEngine {
     cols: u16,
     rows: u16,
     feed_history: Vec<Vec<u8>>,
@@ -99,7 +99,7 @@ struct MockEngine {
     follows_default_background: bool,
 }
 
-impl MockEngine {
+impl ScriptedEngine {
     fn new() -> Self {
         Self {
             cols: 80,
@@ -153,7 +153,7 @@ impl MockEngine {
     }
 }
 
-impl Engine for MockEngine {
+impl Engine for ScriptedEngine {
     fn screen_rows(
         &self,
         _screen: soksak_sidecar_vt_core::RowScreen,
@@ -389,10 +389,10 @@ async fn vendor_event_is_emitted_only_with_the_owning_surface_id() {
 "#;
     let (mut to_serve, serve_in) = tokio::io::duplex(16 * 1024);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "owned-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -434,9 +434,9 @@ async fn a_request_line_over_the_message_limit_is_refused_and_ends_the_input() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "owned-session".to_string(),
             calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -511,7 +511,7 @@ struct TimelineEntry {
     echoes_enqueued: usize,
 }
 
-struct FakeSessionPort {
+struct ScriptedSessionPort {
     session_id: String,
     calls: Arc<Mutex<Calls>>,
     event_tx: mpsc::UnboundedSender<DaemonEvent>,
@@ -526,7 +526,7 @@ struct FakeSessionPort {
 /// The senders of the writes whose completion the test releases, in the order of the writes.
 type HeldWrites = Arc<Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
 
-impl FakeSessionPort {
+impl ScriptedSessionPort {
     fn new(session_id: String, calls: Arc<Mutex<Calls>>) -> Self {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         Self {
@@ -562,7 +562,7 @@ impl FakeSessionPort {
     pub fn push_event(&self, event: DaemonEvent) {
         assert!(
             self.event_tx.send(event).is_ok(),
-            "fake session event receiver closed"
+            "scripted session event receiver closed"
         );
     }
 
@@ -573,7 +573,7 @@ impl FakeSessionPort {
 }
 
 #[async_trait]
-impl SessionPort for FakeSessionPort {
+impl SessionPort for ScriptedSessionPort {
     /// This port has no terminal, so its process list holds no process.
     fn processes(
         &self,
@@ -632,16 +632,16 @@ impl SessionPort for FakeSessionPort {
                     ready_events
                         .send(event)
                         .await
-                        .expect("ready fake PTY echo is observed");
+                        .expect("ready scripted PTY echo is observed");
                 } else {
                     self.event_tx
                         .send(event)
-                        .expect("fake PTY echo is observed");
+                        .expect("scripted PTY echo is observed");
                 }
             } else {
                 self.event_tx
                     .send(event)
-                    .expect("fake PTY echo is observed");
+                    .expect("scripted PTY echo is observed");
             }
             let mut calls = self.calls.lock().unwrap();
             calls.echoes_enqueued += 1;
@@ -731,7 +731,7 @@ impl SessionPort for FakeSessionPort {
 #[tokio::test]
 async fn test_a3_input_calls_write() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -740,11 +740,11 @@ async fn test_a3_input_calls_write() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -762,7 +762,7 @@ async fn test_a3_input_calls_write() {
     let calls_lock = calls.lock().unwrap();
     assert!(!calls_lock.writes.is_empty(), "write not called");
     assert_eq!(
-        calls_lock.writes[0].0, fake_session_id,
+        calls_lock.writes[0].0, scripted_session_id,
         "session_id mismatch"
     );
     assert_eq!(calls_lock.writes[0].1, b"hi", "write data mismatch");
@@ -785,7 +785,7 @@ async fn the_cids_of_a_request_reach_the_write_it_causes() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
-        Box::new(MockEngine::with_modes(Modes {
+        Box::new(ScriptedEngine::with_modes(Modes {
             alt_screen: true,
             alternate_scroll: true,
             ..Modes::default()
@@ -793,7 +793,7 @@ async fn the_cids_of_a_request_reach_the_write_it_causes() {
     });
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new("cids".to_string(), port_calls.clone()))
+        Arc::new(ScriptedSessionPort::new("cids".to_string(), port_calls.clone()))
             as Arc<dyn SessionPort>
     });
     let events = events_test::TestEvents::new();
@@ -845,10 +845,10 @@ async fn pty_pending_reports_the_session_transport_measurement() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let factory_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "pending-session".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -887,10 +887,10 @@ async fn an_open_without_a_shell_is_rejected_without_a_session() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let factory_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "no-shell".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -921,10 +921,10 @@ async fn serve_open(open: &str) -> (String, Calls) {
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let factory_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "directory".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -977,7 +977,7 @@ async fn native_input_ack_is_not_reported_as_an_unsolicited_event() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "input-ack".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -989,7 +989,7 @@ async fn native_input_ack_is_not_reported_as_an_unsolicited_event() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
 
     serve(
         engine_factory,
@@ -1024,7 +1024,7 @@ async fn each_native_preedit_update_presents_a_fresh_terminal_frame() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "preedit-frame".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1043,7 +1043,7 @@ async fn each_native_preedit_update_presents_a_fresh_terminal_frame() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
 
     serve(
         engine_factory,
@@ -1070,11 +1070,11 @@ async fn each_native_preedit_update_presents_a_fresh_terminal_frame() {
 async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo() {
     let mut grid = ScreenGrid::default();
     let engine_factory =
-        Arc::new(|| Box::new(MockEngine::new().with_cursor_at_end()) as Box<dyn Engine>);
+        Arc::new(|| Box::new(ScriptedEngine::new().with_cursor_at_end()) as Box<dyn Engine>);
 
     // The split-request control starts from six committed glyphs plus two marked glyphs.
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("split-ime".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("split-ime".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -1114,7 +1114,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         );
         assert_eq!(
             calls.echoes_enqueued, 1,
-            "the fake echo was queued during the write: {calls:?}"
+            "the scripted echo was queued during the write: {calls:?}"
         );
     }
     assert_eq!(
@@ -1176,7 +1176,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
 
     // A fresh surface starts from the same six-plus-two state for the combined request.
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("combined-ime".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("combined-ime".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let observer_calls = calls.clone();
@@ -1344,14 +1344,14 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     let combined_echo = timeline
         .iter()
         .position(|event| event.kind == "echo-enqueued" && event.echoes_enqueued == 2)
-        .expect("the fake immediately enqueues its PTY echo");
+        .expect("the scripted immediately enqueues its PTY echo");
     let combined_write_complete = timeline
         .iter()
         .position(|event| event.kind == "write-complete" && event.writes_completed == 2)
         .expect("combined bytes write completion is recorded");
     assert!(
         combined_write_start < combined_echo && combined_echo < combined_write_complete,
-        "the fake echo is enqueued during the combined write, before its completion: {timeline:?}"
+        "the scripted echo is enqueued during the combined write, before its completion: {timeline:?}"
     );
     let resulting_frames = timeline
         .iter()
@@ -1395,7 +1395,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         resulting_frames
             .iter()
             .any(|(_, event)| event.glyphs == Some(8)),
-        "the frame after the immediate fake echo must show eight committed glyphs: {timeline:?}"
+        "the frame after the immediate scripted echo must show eight committed glyphs: {timeline:?}"
     );
     assert!(
         resulting_frames
@@ -1417,7 +1417,7 @@ async fn appkit_cancel_operation_is_one_ordered_escape_and_unknown_selectors_are
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "escape-transaction".to_string(),
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1433,7 +1433,7 @@ async fn appkit_cancel_operation_is_one_ordered_escape_and_unknown_selectors_are
 {"surface":"s1","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
         serve(
@@ -1503,7 +1503,7 @@ async fn one_ordered_input_transaction_writes_actions_once_and_applies_final_pre
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "atomic-input".to_string(),
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1514,7 +1514,7 @@ async fn one_ordered_input_transaction_writes_actions_once_and_applies_final_pre
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
-        Box::new(MockEngine::with_modes(Modes {
+        Box::new(ScriptedEngine::with_modes(Modes {
             focus_in_out: true,
             ..Modes::default()
         })) as Box<dyn Engine>
@@ -1596,13 +1596,13 @@ async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
     let mut grid = ScreenGrid::default();
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port =
-        Arc::new(FakeSessionPort::new("ready-echo".to_string(), calls.clone()).with_ready_echo());
+        Arc::new(ScriptedSessionPort::new("ready-echo".to_string(), calls.clone()).with_ready_echo());
     port.echo_input();
     let session_port = port.clone();
     let session_port_factory = Arc::new(move || session_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| {
         Box::new(
-            MockEngine::new()
+            ScriptedEngine::new()
                 .with_cursor_at_end()
                 .with_contiguous_feed(),
         ) as Box<dyn Engine>
@@ -1729,7 +1729,7 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "native-key-shapes".to_string(),
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1773,7 +1773,7 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
         .collect::<String>();
     let mut writer = Vec::new();
     serve(
-        Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>),
+        Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>),
         std::io::Cursor::new(input.into_bytes()),
         host_output::HostOutput(&mut writer),
         session_port_factory,
@@ -1812,7 +1812,7 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
 async fn input_write_failure_reports_submitted_batch_and_unknown_progress() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port = Arc::new(
-        FakeSessionPort::new("failed-write".to_string(), calls.clone())
+        ScriptedSessionPort::new("failed-write".to_string(), calls.clone())
             .with_write_error("controlled PTY failure"),
     );
     let session_port = port.clone();
@@ -1822,7 +1822,7 @@ async fn input_write_failure_reports_submitted_batch_and_unknown_progress() {
 "#;
     let mut writer = Vec::new();
     serve(
-        Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>),
+        Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>),
         std::io::Cursor::new(input.as_bytes()),
         host_output::HostOutput(&mut writer),
         session_port_factory,
@@ -1866,7 +1866,7 @@ async fn an_invalid_late_input_action_rejects_the_transaction_before_any_side_ef
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "invalid-atomic-input".to_string(),
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1877,7 +1877,7 @@ async fn an_invalid_late_input_action_rejects_the_transaction_before_any_side_ef
 {"surface":"s1","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
         serve(
@@ -1943,7 +1943,7 @@ async fn an_invalid_marked_range_is_rejected_before_preedit_changes_surface_stat
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "invalid-marked-range".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -1956,7 +1956,7 @@ async fn an_invalid_marked_range_is_rejected_before_preedit_changes_surface_stat
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
         serve(
@@ -2011,7 +2011,7 @@ async fn malformed_compose_with_bytes_rejects_without_writing_or_replying_twice(
     let calls = Arc::new(Mutex::new(Calls::default()));
     let calls_for_factory = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "malformed-compose-bytes".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2026,7 +2026,7 @@ async fn malformed_compose_with_bytes_rejects_without_writing_or_replying_twice(
 {"surface":"s1","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
         serve(
@@ -2089,7 +2089,7 @@ async fn malformed_bytes_with_compose_do_not_change_preedit_or_reply_twice() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let calls_for_factory = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "malformed-bytes-compose".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2101,7 +2101,7 @@ async fn malformed_bytes_with_compose_do_not_change_preedit_or_reply_twice() {
 {"surface":"s1","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
         serve(
@@ -2167,7 +2167,7 @@ async fn malformed_bytes_with_compose_do_not_change_preedit_or_reply_twice() {
 #[tokio::test]
 async fn test_paste_writes_ordered_text_using_bracketed_mode() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-paste-session".to_string();
+    let scripted_session_id = "test-paste-session".to_string();
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 {"surface":"s1","body":{"operation":"paste","text":"one\ntwo"}}
@@ -2175,15 +2175,15 @@ async fn test_paste_writes_ordered_text_using_bracketed_mode() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let engine_factory = Arc::new(|| {
-        Box::new(MockEngine::with_modes(Modes {
+        Box::new(ScriptedEngine::with_modes(Modes {
             bracketed_paste: true,
             ..Modes::default()
         })) as Box<dyn Engine>
     });
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2208,10 +2208,10 @@ async fn test_paste_rejects_non_text_payload() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2240,14 +2240,14 @@ async fn test_bracketed_paste_rejects_embedded_terminator_without_writing() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
-        Box::new(MockEngine::with_modes(Modes {
+        Box::new(ScriptedEngine::with_modes(Modes {
             bracketed_paste: true,
             ..Modes::default()
         })) as Box<dyn Engine>
     });
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2271,10 +2271,10 @@ async fn test_clipboard_reject_is_an_explicit_protocol_event() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2302,12 +2302,12 @@ async fn serve_copy(selection: Option<&str>) -> String {
     let mut writer = Vec::new();
     let selection = selection.map(str::to_string);
     let engine_factory = Arc::new(move || {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.selection = selection.clone();
         Box::new(engine) as Box<dyn Engine>
     });
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new("copy".to_string(), calls.clone())) as Arc<dyn SessionPort>
+        Arc::new(ScriptedSessionPort::new("copy".to_string(), calls.clone())) as Arc<dyn SessionPort>
     });
     let _ = serve(
         engine_factory,
@@ -2350,15 +2350,15 @@ async fn serve_scroll(modes: Option<Modes>, requests: &str) -> (String, Vec<Stri
     let engine_viewport = viewport.clone();
     let engine_factory = Arc::new(move || {
         let mut engine = match modes.clone() {
-            Some(modes) => MockEngine::with_modes(modes),
-            None => MockEngine::new(),
+            Some(modes) => ScriptedEngine::with_modes(modes),
+            None => ScriptedEngine::new(),
         };
         engine.viewport = engine_viewport.clone();
         Box::new(engine) as Box<dyn Engine>
     });
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "scroll".to_string(),
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -2600,13 +2600,13 @@ async fn selection_release_completes_while_the_image_is_not_drawing() {
 {"surface":"s1","body":{"operation":"selection.end"}}
 "#;
         let engine_factory = Arc::new(move || {
-            let mut engine = MockEngine::new();
+            let mut engine = ScriptedEngine::new();
             engine.selection = selected.map(str::to_owned);
             Box::new(engine) as Box<dyn Engine>
         });
         let calls_for_factory = calls.clone();
         let session_port_factory = Arc::new(move || {
-            Arc::new(FakeSessionPort::new(
+            Arc::new(ScriptedSessionPort::new(
                 "unused".to_string(),
                 calls_for_factory.clone(),
             )) as Arc<dyn SessionPort>
@@ -2657,10 +2657,10 @@ async fn test_selection_release_emits_one_user_copy_event() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2702,13 +2702,13 @@ async fn test_selection_in_the_region_padding_selects_to_the_last_edge() {
     let cells = Arc::new(Mutex::new(Vec::new()));
     let recorded = cells.clone();
     let engine_factory = Arc::new(move || {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.selected_cells = recorded.clone();
         Box::new(engine) as Box<dyn Engine>
     });
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2760,13 +2760,13 @@ async fn test_blank_selection_release_reports_end_without_copy() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.selection = None;
         Box::new(engine) as Box<dyn Engine>
     });
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2817,13 +2817,13 @@ async fn a_release_during_the_presentation_of_the_previous_release_waits_for_it(
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.selection = None;
         Box::new(engine) as Box<dyn Engine>
     });
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2852,7 +2852,7 @@ async fn a_release_during_the_presentation_of_the_previous_release_waits_for_it(
 #[tokio::test]
 async fn test_a7_close_op_ends_the_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -2862,11 +2862,11 @@ async fn test_a7_close_op_ends_the_session() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2901,7 +2901,7 @@ async fn test_a7_close_op_ends_the_session() {
     let calls_lock = calls.lock().unwrap();
     assert_eq!(calls_lock.closes.len(), 1, "close not called exactly once");
     assert_eq!(
-        calls_lock.closes[0], fake_session_id,
+        calls_lock.closes[0], scripted_session_id,
         "close session_id mismatch"
     );
 }
@@ -2910,7 +2910,7 @@ async fn test_a7_close_op_ends_the_session() {
 #[tokio::test]
 async fn test_a8_closed_surface_closes_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -2919,11 +2919,11 @@ async fn test_a8_closed_surface_closes_session() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2941,7 +2941,7 @@ async fn test_a8_closed_surface_closes_session() {
     let calls_lock = calls.lock().unwrap();
     assert_eq!(calls_lock.closes.len(), 1, "close not called exactly once");
     assert_eq!(
-        calls_lock.closes[0], fake_session_id,
+        calls_lock.closes[0], scripted_session_id,
         "close session_id mismatch"
     );
     // After the close finishes, the sidecar sends the closed answer defined in the core sidecar
@@ -2969,10 +2969,10 @@ async fn test_input_not_fed_to_engine() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -2997,10 +2997,10 @@ async fn test_stdin_eof_terminates_quickly() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -3038,10 +3038,10 @@ async fn test_open_and_close_session() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -3069,10 +3069,10 @@ async fn test_repeated_image_open_resets_native_frame_without_closing_session() 
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -3113,10 +3113,10 @@ async fn test_repeated_image_open_resets_native_frame_without_closing_session() 
 #[tokio::test]
 async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_attach() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("detach-session".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("detach-session".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3183,13 +3183,13 @@ async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_
 #[tokio::test]
 async fn an_image_configured_after_a_detach_presents_later_program_output() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "reattach-session".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3244,13 +3244,13 @@ async fn an_image_configured_after_a_detach_presents_later_program_output() {
 #[tokio::test]
 async fn an_image_response_with_wrong_frame_identity_does_not_release_a_newer_pending_draw() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "image-response-session".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3310,13 +3310,13 @@ async fn an_image_response_with_wrong_frame_identity_does_not_release_a_newer_pe
 #[tokio::test]
 async fn detaching_a_requested_image_before_configure_allows_headless_open_and_replay() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "requested-image-session".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3375,12 +3375,12 @@ async fn detaching_a_requested_image_before_configure_allows_headless_open_and_r
 #[tokio::test]
 async fn an_image_detach_replay_survives_reconnect_without_a_newer_owner() {
     let factory = Arc::new(|| {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "detach-reconnect-session".into(),
             Arc::new(Mutex::new(Calls::default())),
         )) as Arc<dyn SessionPort>
     });
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3413,12 +3413,12 @@ async fn an_image_detach_replay_survives_reconnect_without_a_newer_owner() {
 #[tokio::test]
 async fn an_image_detach_request_id_cannot_be_reused_with_another_tuple() {
     let factory = Arc::new(|| {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "request-id-surface".into(),
             Arc::new(Mutex::new(Calls::default())),
         )) as Arc<dyn SessionPort>
     });
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3469,13 +3469,13 @@ async fn an_image_detach_request_id_cannot_be_reused_with_another_tuple() {
 #[tokio::test]
 async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachment() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "generation-fence".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -3563,10 +3563,10 @@ async fn test_resize() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -3592,10 +3592,10 @@ async fn test_close_session() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "test-session".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -3612,7 +3612,7 @@ async fn test_close_session() {
 
 #[tokio::test]
 async fn test_wide_chars() {
-    let mut engine = MockEngine::new();
+    let mut engine = ScriptedEngine::new();
     engine.feed("안".as_bytes());
 
     let screen = engine.screen();
@@ -3624,13 +3624,13 @@ async fn test_wide_chars() {
 #[tokio::test]
 async fn test_a2_pushed_output_reaches_screen() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-a2".to_string();
+    let scripted_session_id = "test-session-a2".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -3666,7 +3666,7 @@ async fn test_a2_pushed_output_reaches_screen() {
 
     // Pushes an output event with "hi\r\n"
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"hi\r\n".to_vec(),
     });
 
@@ -3750,9 +3750,9 @@ async fn test_a2_pushed_output_reaches_screen() {
 #[tokio::test]
 async fn test_inline_image_event_is_explicit_and_base64_encoded() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-inline-image".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(fake_session_id.clone(), calls.clone()));
+    let scripted_session_id = "test-session-inline-image".to_string();
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(scripted_session_id.clone(), calls.clone()));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -3768,7 +3768,7 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
         .unwrap();
     let _state = lines.next_line().await.unwrap().unwrap();
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id,
+        session_id: scripted_session_id,
         data: b"\x1b]1337;File=name=ZmlsZS5wbmc=;size=71;inline=1;width=2px:iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwH4QBEfcD/ePF9e8AAAAASUVORK5CYII=\x07".to_vec(),
     });
 
@@ -3828,8 +3828,8 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
 #[tokio::test]
 async fn test_inline_image_delete_is_explicit_for_unowned_names() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new("delete-session".into(), calls));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new("delete-session".into(), calls));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(16 * 1024);
@@ -3864,8 +3864,8 @@ async fn test_a5_screen_read_returns_current_screen() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -3912,8 +3912,8 @@ async fn test_a6_unknown_op_returns_error() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -3949,8 +3949,8 @@ async fn test_theme_rejects_unknown_mode_without_fallback() {
 "##;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -4000,8 +4000,8 @@ async fn test_cursor_policy_rejects_invalid_values_without_fallback() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -4035,7 +4035,7 @@ async fn test_cursor_policy_rejects_invalid_values_without_fallback() {
 #[tokio::test]
 async fn test_k1_keys_up_without_app_cursor() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -4044,11 +4044,11 @@ async fn test_k1_keys_up_without_app_cursor() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -4074,7 +4074,7 @@ async fn test_k1_keys_up_without_app_cursor() {
 #[tokio::test]
 async fn test_k2_keys_up_with_app_cursor() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -4088,11 +4088,11 @@ async fn test_k2_keys_up_with_app_cursor() {
         ..Default::default()
     };
     let engine_factory =
-        Arc::new(move || Box::new(MockEngine::with_modes(modes.clone())) as Box<dyn Engine>);
+        Arc::new(move || Box::new(ScriptedEngine::with_modes(modes.clone())) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -4118,7 +4118,7 @@ async fn test_k2_keys_up_with_app_cursor() {
 #[tokio::test]
 async fn test_k3_char_key_encoding() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     // After the native physical key mapping, Ctrl+C is recorded as 0x03 and Ctrl+U as 0x15.
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -4129,11 +4129,11 @@ async fn test_k3_char_key_encoding() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -4157,7 +4157,7 @@ async fn test_k3_char_key_encoding() {
     }
 
     let calls2 = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id2 = "test-session-2".to_string();
+    let scripted_session_id2 = "test-session-2".to_string();
 
     let input2 = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -4166,11 +4166,11 @@ async fn test_k3_char_key_encoding() {
     let reader2 = std::io::Cursor::new(input2.as_bytes());
     let mut writer2 = Vec::new();
 
-    let engine_factory2 = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory2 = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory2 = calls2.clone();
-    let session_id_for_factory2 = fake_session_id2.clone();
+    let session_id_for_factory2 = scripted_session_id2.clone();
     let session_port_factory2 = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory2.clone(),
             calls_for_factory2.clone(),
         )) as Arc<dyn SessionPort>
@@ -4197,7 +4197,7 @@ async fn test_k3_char_key_encoding() {
 #[tokio::test]
 async fn test_k4_unknown_key_returns_error() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session".to_string();
+    let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -4206,11 +4206,11 @@ async fn test_k4_unknown_key_returns_error() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -4252,13 +4252,13 @@ async fn test_k4_unknown_key_returns_error() {
 #[tokio::test]
 async fn test_open_waits_for_host_raster_configuration() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-i4".to_string();
+    let scripted_session_id = "test-session-i4".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -4308,10 +4308,10 @@ async fn test_open_waits_for_host_raster_configuration() {
 #[tokio::test]
 async fn test_headless_open_creates_one_session_before_configuration() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("headless".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("headless".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut input, serve_input) = tokio::io::duplex(1 << 20);
     let (serve_output, output) = host_output::pair(1 << 20);
     let task = tokio::spawn(serve(engine_factory, serve_input, serve_output, factory));
@@ -4368,10 +4368,10 @@ async fn test_headless_open_creates_one_session_before_configuration() {
 #[tokio::test]
 async fn test_legacy_op_field_is_rejected_without_fallback() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("legacy-op".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("legacy-op".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut input, serve_input) = tokio::io::duplex(1 << 20);
     let (serve_output, output) = host_output::pair(1 << 20);
     let task = tokio::spawn(serve(engine_factory, serve_input, serve_output, factory));
@@ -4405,13 +4405,13 @@ async fn test_legacy_op_field_is_rejected_without_fallback() {
 #[tokio::test]
 async fn test_i1_image_envelope_on_output() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-i1".to_string();
+    let scripted_session_id = "test-session-i1".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -4442,7 +4442,7 @@ async fn test_i1_image_envelope_on_output() {
 
     // Pushes an output event
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"hi\r\n".to_vec(),
     });
 
@@ -4500,8 +4500,8 @@ async fn the_image_envelope_carries_a_sealed_memfd_of_the_frame_on_its_own_line(
 
     let calls = Arc::new(Mutex::new(Calls::default()));
     let session = "test-session-memfd".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session.clone(), calls.clone()));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session.clone(), calls.clone()));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
@@ -4648,13 +4648,13 @@ async fn the_image_envelope_carries_a_sealed_memfd_of_the_frame_on_its_own_line(
 #[tokio::test]
 async fn test_i2_no_image_envelope_until_consumed() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-i2".to_string();
+    let scripted_session_id = "test-session-i2".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -4681,7 +4681,7 @@ async fn test_i2_no_image_envelope_until_consumed() {
 
     // Pushes the first output
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"test1\r\n".to_vec(),
     });
 
@@ -4695,7 +4695,7 @@ async fn test_i2_no_image_envelope_until_consumed() {
 
     // Pushes the second output without a release
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"test2\r\n".to_vec(),
     });
 
@@ -4776,13 +4776,13 @@ async fn test_i2_no_image_envelope_until_consumed() {
 #[tokio::test]
 async fn test_i3_image_response_no_error() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-i3".to_string();
+    let scripted_session_id = "test-session-i3".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -4809,7 +4809,7 @@ async fn test_i3_image_response_no_error() {
 
     // Pushes the output
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"test\r\n".to_vec(),
     });
 
@@ -4879,7 +4879,7 @@ async fn test_i3_image_response_no_error() {
 #[tokio::test]
 async fn test_open_with_image_is_a_request() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-open-image".to_string();
+    let scripted_session_id = "test-session-open-image".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
 {"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
@@ -4887,11 +4887,11 @@ async fn test_open_with_image_is_a_request() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             session_id_for_factory.clone(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -4939,13 +4939,13 @@ fn base64_decode_test(s: &str) -> Result<Vec<u8>, String> {
 #[tokio::test]
 async fn test_configure_with_invalid_width_type() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-invalid-width".to_string();
+    let scripted_session_id = "test-session-invalid-width".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -4991,13 +4991,13 @@ async fn test_configure_with_invalid_width_type() {
 #[tokio::test]
 async fn test_input_without_bytes_or_keys_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-input-empty".to_string();
+    let scripted_session_id = "test-session-input-empty".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5057,13 +5057,13 @@ async fn test_input_without_bytes_or_keys_rejected() {
 #[tokio::test]
 async fn test_legacy_input_bytes_field_is_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-bytes-type".to_string();
+    let scripted_session_id = "test-session-bytes-type".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5123,13 +5123,13 @@ async fn test_legacy_input_bytes_field_is_rejected() {
 #[tokio::test]
 async fn test_legacy_input_keys_field_is_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-keys-type".to_string();
+    let scripted_session_id = "test-session-keys-type".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5189,13 +5189,13 @@ async fn test_legacy_input_keys_field_is_rejected() {
 #[tokio::test]
 async fn test_replacement_raster_with_missing_height_is_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-resize-missing".to_string();
+    let scripted_session_id = "test-session-resize-missing".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5257,13 +5257,13 @@ async fn test_cell_dimensions_from_metrics() {
 
     // Tests with scale=2.0
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-metrics".to_string();
+    let scripted_session_id = "test-session-metrics".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5349,13 +5349,13 @@ async fn test_cell_dimensions_from_metrics() {
 
     // Tests with scale=1.0 to verify that the computation also works at another scale
     let calls2 = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id2 = "test-session-metrics-scale1".to_string();
+    let scripted_session_id2 = "test-session-metrics-scale1".to_string();
 
-    let engine_factory2 = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory2 = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory2 = calls2.clone();
-    let session_id_for_factory2 = fake_session_id2.clone();
+    let session_id_for_factory2 = scripted_session_id2.clone();
 
-    let port2 = Arc::new(FakeSessionPort::new(
+    let port2 = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory2.clone(),
         calls_for_factory2.clone(),
     ));
@@ -5415,13 +5415,13 @@ async fn test_cell_dimensions_from_metrics() {
 #[tokio::test]
 async fn test_zero_sized_configuration_is_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-zero".to_string();
+    let scripted_session_id = "test-session-zero".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5494,13 +5494,13 @@ async fn test_zero_sized_configuration_is_rejected() {
 #[tokio::test]
 async fn test_replacement_raster_with_zero_size_is_rejected() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-resize-zero".to_string();
+    let scripted_session_id = "test-session-resize-zero".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5577,7 +5577,7 @@ async fn test_replacement_raster_with_zero_size_is_rejected() {
     task.await.unwrap().unwrap();
 }
 
-/// A running service with a fake session port: its calls, its input, the lines of its output and its
+/// A running service with a scripted session port: its calls, its input, the lines of its output and its
 /// task.
 #[allow(clippy::type_complexity)]
 fn open_surface(
@@ -5589,8 +5589,8 @@ fn open_surface(
     tokio::task::JoinHandle<std::io::Result<()>>,
 ) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session_id.to_string(), calls.clone()));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session_id.to_string(), calls.clone()));
     let factory = Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
@@ -5733,13 +5733,13 @@ async fn a_region_that_is_not_hidden_opens_at_the_size_of_its_configuration() {
 #[tokio::test]
 async fn test_sub_cell_replacement_holds_the_grid() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-hold-grid".to_string();
+    let scripted_session_id = "test-session-hold-grid".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -5986,7 +5986,7 @@ async fn test_panicking_surface_reports_error() {
     }
 
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-panic".to_string();
+    let scripted_session_id = "test-session-panic".to_string();
 
     let panic_engine_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let panic_engine_flag_for_factory = panic_engine_flag.clone();
@@ -6000,9 +6000,9 @@ async fn test_panicking_surface_reports_error() {
     });
 
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -6157,13 +6157,13 @@ async fn next_image_of_raster(
 #[tokio::test]
 async fn test_replacement_raster_waits_for_prior_transfer() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-resize-image".to_string();
+    let scripted_session_id = "test-session-resize-image".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -6239,13 +6239,13 @@ async fn test_replacement_raster_waits_for_prior_transfer() {
 #[tokio::test]
 async fn test_no_image_envelope_while_outstanding_after_release() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-outstanding".to_string();
+    let scripted_session_id = "test-session-outstanding".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -6270,7 +6270,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
 
     // First image
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"one\r\n".to_vec(),
     });
     let first = next_image_envelope(&mut lines).await;
@@ -6286,7 +6286,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
 
     // Second image after the release (the frame was empty again)
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"two\r\n".to_vec(),
     });
     let second = next_frame_answering_requests(&mut lines, &mut to_serve).await;
@@ -6298,7 +6298,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
 
     // Output while sequence 2 is unresolved must not be presented again before that release
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"three\r\n".to_vec(),
     });
 
@@ -6345,13 +6345,13 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
 #[tokio::test]
 async fn test_image_error_response_reenables_drawing() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-image-error".to_string();
+    let scripted_session_id = "test-session-image-error".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -6375,7 +6375,7 @@ async fn test_image_error_response_reenables_drawing() {
         .unwrap();
 
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"one\r\n".to_vec(),
     });
     let first = next_image_envelope(&mut lines).await;
@@ -6391,7 +6391,7 @@ async fn test_image_error_response_reenables_drawing() {
 
     // The next output must be drawn again
     port.push_event(DaemonEvent::Output {
-        session_id: fake_session_id.clone(),
+        session_id: scripted_session_id.clone(),
         data: b"two\r\n".to_vec(),
     });
 
@@ -6423,13 +6423,13 @@ async fn test_image_error_response_reenables_drawing() {
 #[tokio::test]
 async fn test_replacement_raster_state_has_cell_dimensions() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let fake_session_id = "test-session-resize-state".to_string();
+    let scripted_session_id = "test-session-resize-state".to_string();
 
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
-    let session_id_for_factory = fake_session_id.clone();
+    let session_id_for_factory = scripted_session_id.clone();
 
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         session_id_for_factory.clone(),
         calls_for_factory.clone(),
     ));
@@ -6528,8 +6528,8 @@ async fn test_font_applies_the_first_installed_family_of_a_list() {
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -6611,8 +6611,8 @@ async fn next_state(
 #[tokio::test]
 async fn test_font_size_sets_the_cell_size() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(
         "test-session-font-size".to_string(),
         calls.clone(),
     ));
@@ -6724,8 +6724,8 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
     // answer, it draws once, and a screen read shows the latest output.
     let calls = Arc::new(Mutex::new(Calls::default()));
     let session_id = "held-raster".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session_id.clone(), calls.clone()));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session_id.clone(), calls.clone()));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
@@ -6837,8 +6837,8 @@ async fn the_page_screen_event_carries_only_text_width_links_and_set_attributes(
     // about 240 KB, which crosses the host and the page on every scroll frame.
     let calls = Arc::new(Mutex::new(Calls::default()));
     let session_id = "compact".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session_id.clone(), calls.clone()));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session_id.clone(), calls.clone()));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
@@ -6904,8 +6904,8 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
     // Focus changes the drawn shape of the cursor. The frame that draws it is presented before the
     // input is acknowledged, and a screen read after it shows the focused cursor.
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new("focus".to_string(), calls.clone()));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new("focus".to_string(), calls.clone()));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
@@ -7172,8 +7172,8 @@ async fn an_inline_image_event_follows_the_presentation_that_draws_the_image() {
     // arrives first, the page takes the screen without the image as the current image state.
     let calls = Arc::new(Mutex::new(Calls::default()));
     let session = "inline-order".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session.clone(), calls));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session.clone(), calls));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -7254,8 +7254,8 @@ async fn an_inline_image_event_follows_the_presentation_that_draws_the_image() {
 async fn an_undecodable_inline_image_is_rejected_and_the_frame_still_draws() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let session = "undecodable-image".to_string();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new(session.clone(), calls));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new(session.clone(), calls));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -7349,13 +7349,13 @@ async fn test_selection_points_go_to_the_nearest_cell_edge() {
     let cells = Arc::new(Mutex::new(Vec::new()));
     let recorded = cells.clone();
     let engine_factory = Arc::new(move || {
-        let mut engine = MockEngine::new();
+        let mut engine = ScriptedEngine::new();
         engine.selected_cells = recorded.clone();
         Box::new(engine) as Box<dyn Engine>
     });
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "unused".to_string(),
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
@@ -7416,12 +7416,12 @@ async fn a_mouse_result_waits_for_the_write_of_the_earlier_input() {
     let held: HeldWrites = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port = Arc::new(
-        FakeSessionPort::new("held-mouse".to_string(), calls.clone())
+        ScriptedSessionPort::new("held-mouse".to_string(), calls.clone())
             .with_held_writes(held.clone()),
     );
     let session_port_factory = Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| {
-        Box::new(MockEngine::with_modes(Modes {
+        Box::new(ScriptedEngine::with_modes(Modes {
             mouse_motion: true,
             sgr_mouse: true,
             ..Modes::default()
@@ -7692,10 +7692,10 @@ async fn wait_for_reply<R: tokio::io::AsyncBufRead + Unpin>(
 #[cfg(target_os = "macos")]
 async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, release: Release) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("transfer".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("transfer".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = if persistent {
@@ -7829,13 +7829,13 @@ async fn a_persistent_closed_surface_releases_its_unanswered_transfer_image_when
 #[tokio::test]
 async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_answer() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "detach-transfer".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -7934,10 +7934,10 @@ async fn wait_for_cids_reply<R: tokio::io::AsyncBufRead + Unpin>(
 #[tokio::test]
 async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("stale-epoch".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("stale-epoch".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let registry = PersistentRegistry::new();
     let owner = || PersistentOwner {
         close: Arc::new(|| Ok(())),
@@ -8045,13 +8045,13 @@ async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
 #[tokio::test]
 async fn a_malformed_detach_with_a_readable_request_answers_its_request() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "malformed-detach".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -8090,10 +8090,10 @@ async fn a_malformed_detach_with_a_readable_request_answers_its_request() {
 #[tokio::test]
 async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_same_sequence() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("raster".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("raster".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -8345,13 +8345,13 @@ fn rendered_glyph_count(message: &serde_json::Value) -> usize {
 #[tokio::test]
 async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new(
+    let port = Arc::new(ScriptedSessionPort::new(
         "render-frame-session".into(),
         calls.clone(),
     ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let trace_dir = tempfile::tempdir().expect("trace folder");
@@ -8440,10 +8440,10 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
 #[tokio::test]
 async fn a_screen_read_names_the_answered_frame_that_shows_the_screen() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("raster".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("raster".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -8477,10 +8477,10 @@ async fn a_screen_read_names_the_answered_frame_that_shows_the_screen() {
 #[tokio::test]
 async fn a_screen_read_names_the_next_frame_while_a_change_waits_for_the_answer() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("raster".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("raster".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -8526,10 +8526,10 @@ async fn a_screen_read_names_the_next_frame_while_a_change_waits_for_the_answer(
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("raster".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("raster".into(), calls.clone()));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
@@ -8618,10 +8618,10 @@ async fn an_envelope_with_invalid_cids_is_answered_on_its_surface() {
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let factory_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "invalid-cids".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -8658,9 +8658,9 @@ async fn serve_requests(requests: &str) -> String {
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let session_port_factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new("drawing".to_string(), calls.clone())) as Arc<dyn SessionPort>
+        Arc::new(ScriptedSessionPort::new("drawing".to_string(), calls.clone())) as Arc<dyn SessionPort>
     });
     let _ = serve(
         engine_factory,
@@ -8810,7 +8810,7 @@ async fn a_frame_sends_its_view_when_the_cursor_or_the_scrollback_changes() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "view".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -8825,7 +8825,7 @@ async fn a_frame_sends_its_view_when_the_cursor_or_the_scrollback_changes() {
 "##;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     serve(
         engine_factory,
         reader,
@@ -8883,7 +8883,7 @@ async fn a_frame_sends_no_screen_message_and_a_screen_read_answers_the_full_scre
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "read".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -8895,7 +8895,7 @@ async fn a_frame_sends_no_screen_message_and_a_screen_read_answers_the_full_scre
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     serve(
         engine_factory,
         reader,
@@ -8958,8 +8958,8 @@ async fn a_reconnect_reports_the_input_that_the_session_holds() {
     for (held, expected) in [(true, 1), (false, 0)] {
         let calls = Arc::new(Mutex::new(Calls::default()));
         let session = "held-input".to_string();
-        let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-        let port = Arc::new(FakeSessionPort::new(session.clone(), calls));
+        let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+        let port = Arc::new(ScriptedSessionPort::new(session.clone(), calls));
         let port_for_factory = port.clone();
         let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
         let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -9010,8 +9010,8 @@ async fn a_reconnect_reports_the_input_that_the_session_holds() {
 #[tokio::test]
 async fn an_open_without_image_after_a_reconnect_is_accepted() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(FakeSessionPort::new("reconnected".to_string(), calls));
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(ScriptedSessionPort::new("reconnected".to_string(), calls));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -9086,7 +9086,7 @@ async fn a_frame_sends_its_view_when_a_theme_changes_the_default_background() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let factory_calls = calls.clone();
     let factory = Arc::new(move || {
-        Arc::new(FakeSessionPort::new(
+        Arc::new(ScriptedSessionPort::new(
             "view".to_string(),
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
@@ -9102,7 +9102,7 @@ async fn a_frame_sends_its_view_when_a_theme_changes_the_default_background() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory =
-        Arc::new(|| Box::new(MockEngine::new().with_default_background()) as Box<dyn Engine>);
+        Arc::new(|| Box::new(ScriptedEngine::new().with_default_background()) as Box<dyn Engine>);
     serve(
         engine_factory,
         reader,
@@ -9158,12 +9158,12 @@ enum Osc11 {
 async fn background_view_of_the_frame_that_shows_osc_11(delivery: Osc11) {
     const READ: &[u8] = b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n";
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(FakeSessionPort::new("osc11".to_string(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new("osc11".to_string(), calls.clone()));
     port.echo_input();
     let session_port = port.clone();
     let session_port_factory = Arc::new(move || session_port.clone() as Arc<dyn SessionPort>);
     let engine_factory =
-        Arc::new(|| Box::new(MockEngine::new().with_default_background()) as Box<dyn Engine>);
+        Arc::new(|| Box::new(ScriptedEngine::new().with_default_background()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(
@@ -9284,7 +9284,7 @@ fn start_messaging_service_with(
 ) {
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     // Each surface task takes the events of its own session port, so each surface gets a new port.
     let factory = Arc::new(|| {
         Arc::new(soksak_sidecar_vt_core::LocalSessionPort::new_with_owner(
@@ -10047,7 +10047,7 @@ async fn a_persistent_surface_task_that_panics_is_reported_as_an_error_event() {
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let mut to_serve = to_serve;
-    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let port: Arc<dyn SessionPort> =
         Arc::new(soksak_sidecar_vt_core::LocalSessionPort::new_with_owner(
             Arc::new(soksak_sidecar_vt_core::pty::PtyService::new(

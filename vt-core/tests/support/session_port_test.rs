@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-pub struct FakeSessionPort {
+pub struct ScriptedSessionPort {
     pub calls: Arc<tokio::sync::Mutex<CallTracker>>,
 }
 
@@ -17,7 +17,7 @@ pub struct CallTracker {
     pub closes: Vec<String>,
 }
 
-impl FakeSessionPort {
+impl ScriptedSessionPort {
     pub fn new() -> Self {
         Self {
             calls: Arc::new(tokio::sync::Mutex::new(CallTracker {
@@ -31,7 +31,7 @@ impl FakeSessionPort {
 }
 
 #[async_trait]
-impl SessionPort for FakeSessionPort {
+impl SessionPort for ScriptedSessionPort {
     /// This port has no terminal, so its process list holds no process.
     fn processes(&self, _session_id: &str) -> Result<Processes, String> {
         Ok(Processes {

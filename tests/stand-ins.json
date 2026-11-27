@@ -1,0 +1,119 @@
+{
+  "tests/build_script.test.mjs": {
+    "inline-program": {
+      "count": 2,
+      "item": "S170",
+      "reason": "Data, not a program: the detector matches the file-name literal of a write whose content is a copy of build.rs (buildScript) and the declaration of the case (contractCase.declaration). The two writes hold no program text that a test runs."
+    }
+  },
+  "tests/comment-language.test.mjs": {
+    "inline-program": {
+      "count": 2,
+      "item": "S170",
+      "reason": "Data, not a program: shebang text passed as the argument of the pure function sourceKind, which classifies a text by its first line. Nothing is written to a file that runs."
+    }
+  },
+  "tests/diagnostic_package.test.mjs": {
+    "inline-program": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Data, not a program: the policy JSON written for the diagnostic package check is read by the packaging script as configuration. The detector matches the file-name literal of the write."
+    }
+  },
+  "tests/event-sources.test.mjs": {
+    "inline-program": {
+      "count": 2,
+      "item": "S170",
+      "reason": "Data, not a program: Rust source text written as the input of the event-source scanner, which reads the file and never compiles or runs it. The detector matches the file-name literal of the write."
+    }
+  },
+  "tests/make-targets.test.mjs": {
+    "inline-program": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: a cargo replacement written as a shell program that answers with a fixed version line, placed on PATH so that make resolves cargo from CARGO_HOME. The real cargo cannot be placed at a CARGO_HOME without installing a toolchain in the test folder. Resumes when the target resolves cargo from a real CARGO_HOME fixture that holds the real rustup-installed cargo."
+    },
+    "path-tool": {
+      "count": 2,
+      "item": "S170",
+      "reason": "Held: the same cargo replacement on PATH as the inline-program entry of this file; the PATH value that the test builds selects it. Resumes with the same condition as that entry."
+    }
+  },
+  "tests/native_dependency_install.test.mjs": {
+    "inline-program": {
+      "count": 3,
+      "item": "S170",
+      "reason": "Data, not a program: copies of package.json and the lockfile and workspace declarations of the repository, written as the input of a consumer install. The detector matches the file-name literal of each write."
+    }
+  },
+  "tests/nextest-run.test.mjs": {
+    "inline-program": {
+      "count": 3,
+      "item": "S170",
+      "reason": "Held: a cargo replacement written as a shell program that prints one fixed line to stderr and exits 0, so that the runner's line handling is judged on a fixed reply. Resumes when the line comes from the real cargo-nextest output of a fixture crate. The tests of S316 and S318 write a cargo replacement that prints 20000 lines of 60 bytes on each stream and exits with a fixed status, because a real Cargo run cannot be made to print an output of a chosen size and status. Resumes with the same condition."
+    }
+  },
+  "tests/vt-recovery.test.mjs": {
+    "inline-program": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: a Node service program written inline that publishes its endpoint after a 6 second timer, to make the verifier wait for a slow ready line. The real service publishes its endpoint at a time it chooses, so no real input gives this delay on demand. Resumes when the slow path is produced by the real service at a declared fault point."
+    }
+  },
+  "vt-alacritty/tests/owned_sessions_test.rs": {
+    "trait-double": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: HeldEndPort wraps the real LocalSessionPort of a real PTY and only holds the end event of its session until the test releases it, so the test can send requests in the time after the reaping of the child and before the session learns of its end (S277-4). Every answer comes from the real port. Resumes when the PTY service gives a test a point to hold that event without a wrapper."
+    }
+  },
+  "vt-core/tests/previous_socket.rs": {
+    "inline-program": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Data, not a program: the endpoint file content {} of a previous service folder that the removal check reads. The detector matches the file-name literal of the write."
+    }
+  },
+  "vt-core/tests/pty/lifecycle_test.rs": {
+    "trait-double": {
+      "count": 2,
+      "item": "S170",
+      "reason": "Held: ObservedChild implements portable-pty ChildKiller and Child around the real session child. Its wait returns the real exit status that PtyService reads, so it is a wrapper that answers the judged code, not a recorder. Resumes when the reaper start is observed through the real session child without a wrapper."
+    }
+  },
+  "vt-core/tests/serve_contract.rs": {
+    "trait-double": {
+      "count": 3,
+      "item": "S170",
+      "reason": "Held: scripted Engine and SessionPort doubles that answer as each contract case arranges, including the PanicEngine that fails a call. The contract cases assert a port call order and replies that the real PTY and the real Alacritty engine (vt-alacritty, which depends on vt-core) do not produce on demand. Resumes when the contract cases run against the real engine and the real PTY session port, or the cases move to vt-alacritty."
+    }
+  },
+  "vt-core/tests/serve_events.rs": {
+    "trait-double": {
+      "count": 6,
+      "item": "S170",
+      "reason": "Held: scripted Engine and SessionPort doubles (trace recording, inline image, output, failing open, held open) that answer as the event cases arrange. The cases need a port reply that the real PTY does not give on demand, such as a failing open or a held open. Resumes with the same condition as serve_contract.rs."
+    }
+  },
+  "vt-core/tests/shell_integration_test.rs": {
+    "inline-program": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: the browser scripts are run on copies whose system opener and `sok` are shell programs that log their arguments, so no test starts the opener of the system or a running application. Resumes when the scripts take the system opener and sok as a setting that a test can point at a real program that has no effect outside the test folder."
+    }
+  },
+  "vt-core/tests/support/protocol_test.rs": {
+    "trait-double": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: the scripted Engine that the protocol test support provides to serve; it answers the screen and mode queries as the test arranges. Resumes with the same condition as serve_contract.rs."
+    }
+  },
+  "vt-core/tests/support/session_port_test.rs": {
+    "trait-double": {
+      "count": 1,
+      "item": "S170",
+      "reason": "Held: the scripted SessionPort of the support module, which records the port calls and answers them as the test arranges. Resumes with the same condition as serve_contract.rs."
+    }
+  }
+}

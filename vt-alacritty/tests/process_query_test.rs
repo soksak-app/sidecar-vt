@@ -110,11 +110,14 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
     let directory = tempfile::tempdir().expect("create the folder of the test");
     // The session program announces its process id through the notice of OSC 9, then stays until its input ends.
     let program = directory.path().join("session-program");
-    std::fs::write(
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/programs/session-program.sh"
+        ),
         &program,
-        "#!/bin/sh\nprintf '\\033]9;session-ready %s\\007' \"$$\"\nexec cat\n",
     )
-    .expect("write the program");
+    .expect("copy the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("make the program executable");
     let options = Options::service(directory.path().join("logs"), "process-query".to_string());

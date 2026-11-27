@@ -35,7 +35,7 @@ fn sessions_that_start_together_each_install_the_shell_integration() {
 }
 
 // The browser folder (docs/spec/vt-core.md, browser): the install writes `soksak-browser` and `open` as executables of the account
-// into `browser/` of the integration folder. Their behaviour is run with /bin/sh on copies whose system opener is a stub that logs,
+// into `browser/` of the integration folder. Their behaviour is run with /bin/sh on copies whose system opener is a script that logs its calls,
 // so no test starts the opener of the system.
 
 use std::os::unix::fs::PermissionsExt;
@@ -44,8 +44,8 @@ use std::process::Command;
 
 const SYSTEM_OPEN: &str = "/usr/bin/open";
 
-/// A folder with the two scripts of an install, the system opener replaced by `system-open` of the folder, a stub `sok` in `bin/`,
-/// and the logs of both stubs.
+/// A folder with the two scripts of an install, the system opener replaced by `system-open` of the folder, a logging `sok` in `bin/`,
+/// and the log of both.
 struct Scripts {
     folder: tempfile::TempDir,
 }
@@ -56,7 +56,7 @@ impl Scripts {
         let root = install_in(temporary.path()).expect("install the integration");
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("log");
-        let stub = |path: &Path, name: &str| {
+        let record_calls = |path: &Path, name: &str| {
             std::fs::write(
                 path,
                 format!(
@@ -69,9 +69,9 @@ impl Scripts {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         let opener = folder.path().join("system-open");
-        stub(&opener, "system-open");
+        record_calls(&opener, "system-open");
         std::fs::create_dir(folder.path().join("bin")).unwrap();
-        stub(&folder.path().join("bin/sok"), "sok");
+        record_calls(&folder.path().join("bin/sok"), "sok");
         for name in ["soksak-browser", "open"] {
             let text = std::fs::read_to_string(root.join("browser").join(name)).unwrap();
             assert!(
@@ -85,7 +85,7 @@ impl Scripts {
         Scripts { folder }
     }
 
-    /// Runs the script name with args, with `sok` on PATH when sok is true and the stub sok ending with status; returns the exit
+    /// Runs the script name with args, with `sok` on PATH when sok is true and the logging sok ending with status; returns the exit
     /// status, the standard error and the log lines.
     fn run(&self, name: &str, args: &[&str], sok: Option<i32>) -> (i32, String, Vec<String>) {
         let log = self.folder.path().join("log");
