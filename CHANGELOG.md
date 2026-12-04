@@ -1,5 +1,6 @@
 # Changelog
 
+- S297: The version is 0.0.53, so the release run publishes S296.
 - S296: The sidecar sends the event `alternate` with the state of the alternate screen after each output that changes it and at each open, repeated attach and reconnect of the page, also while the region draws no frame and for a surface without image, so `terminal.session` follows the screen that the engine shows.
 - S278: Version 0.0.52 is released with the darwin-arm64 and linux-x64 release files of S277.
 - S277-5: The release test of the workflows reads the commands of `make -n release` also inside `make test`, where GNU make otherwise prints its directory.
