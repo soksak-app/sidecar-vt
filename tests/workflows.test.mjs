@@ -37,6 +37,16 @@ test("make release writes the npm pack file of vt-alacritty named with the platf
   assert.doesNotMatch(read("Makefile"), /\bSOK\b|sidecar release/, "the Makefile must not name a sok");
 });
 
+test("the checks and the release run on the runner of each release platform", { timeout: 1000 }, () => {
+  const ci = read(".github/workflows/ci.yml");
+  for (const [file, text] of [["ci.yml", ci], ["release.yml", release]]) {
+    assert.match(text, /^ {8}os: \[macos-15, ubuntu-24\.04\]$/m, `${file} must run on darwin-arm64 and linux-x64 runners`);
+    assert.match(text, /if: runner\.os == 'Linux'\n {8}run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libpango1\.0-dev libgdk-pixbuf-2\.0-dev libfontconfig-dev/,
+      `${file} must install the libraries of the Linux frame renderer`);
+  }
+  assert.match(release, /files: dist\/\*\n {10}fail_on_unmatched_files: true/, "the release must publish the file of each platform under one tag");
+});
+
 test("no workflow checks out another repository", { timeout: 1000 }, () => {
   for (const file of readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((name) => name.endsWith(".yml"))) {
     assert.doesNotMatch(read(`.github/workflows/${file}`), /^\s*repository:/m, `${file} checks out another repository`);

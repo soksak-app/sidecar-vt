@@ -36,22 +36,19 @@ jobs:
         id: gate
         run: pnpm exec sok-check release vt-alacritty/package.json docs/features.md
 
-  release:
+  # Each platform builds its release file on its own runner; the publish job releases them under one tag.
+  build:
     needs: gate
     if: needs.gate.outputs.release == 'true'
-    runs-on: macos-15
-    permissions:
-      contents: write
+    strategy:
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # A later push or a tag of the version that appeared while the run built makes this run stale, so it releases nothing.
-      - name: Require the commit to be the head of main and the tag to be absent
-        env:
-          VERSION: ${{ needs.gate.outputs.version }}
-        run: |
-          head="$(git ls-remote origin refs/heads/main | cut -f1)"
-          test "$head" = "$GITHUB_SHA" || { echo "main is at $head, not at $GITHUB_SHA" >&2; exit 1; }
-          test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")" || { echo "the tag v$VERSION exists" >&2; exit 1; }
+      - name: Install the Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig-dev
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: 1.98.0
@@ -64,8 +61,35 @@ jobs:
         run: make install
       - name: Build and package
         run: make release PROFILE=release OUT=dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [gate, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      # A later push or a tag of the version that appeared while the run built makes this run stale, so it releases nothing.
+      - name: Require the commit to be the head of main and the tag to be absent
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$head" = "$GITHUB_SHA" || { echo "main is at $head, not at $GITHUB_SHA" >&2; exit 1; }
+          test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")" || { echo "the tag v$VERSION exists" >&2; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.gate.outputs.version }}
           target_commitish: ${{ github.sha }}
           files: dist/*
+          fail_on_unmatched_files: true
