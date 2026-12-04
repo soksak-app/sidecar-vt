@@ -1,6 +1,6 @@
 # Changelog
 
-- S278: The version is 0.0.52, so the release run publishes S277 with the darwin-arm64 and linux-x64 release files.
+- S278: Version 0.0.52 is released with the darwin-arm64 and linux-x64 release files of S277.
 - S277-5: The release test of the workflows reads the commands of `make -n release` also inside `make test`, where GNU make otherwise prints its directory.
 - S277-4: An owned session whose program ended answers each `resize`, `input`, `paste`, `read` and `attach` with `session <id> is not open` from the reaping of its child, including the time before its end event reaches the session, which answered the failure of the PTY such as `resize failed: session master is closed`. Verification: Red of the test whose port holds the end event, then Green of that test, `owned_sessions_test` and the PTY test of `child_reaped`.
 - S277-3: The CI run passes the zsh tests on Linux runners whose completion directories a group can write, and `image_reattach_test` finds a typed command that the terminal wrapped onto the next row.

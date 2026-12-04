@@ -1,6 +1,6 @@
 # 변경 기록
 
-- S278: version은 0.0.52이며 release run이 S277을 darwin-arm64와 linux-x64 release 파일로 게시한다.
+- S278: version 0.0.52가 S277의 darwin-arm64와 linux-x64 release 파일로 릴리즈됐다.
 - S277-5: workflow의 release test는 GNU make가 directory를 출력하는 `make test` 안에서도 `make -n release`의 command를 읽는다.
 - S277-4: program이 끝난 owned session은 child의 reap부터, end 이벤트가 session에 도착하기 전의 시간을 포함해 각 `resize`, `input`, `paste`, `read`, `attach`에 `session <id> is not open`으로 답한다. 그 시간에는 `resize failed: session master is closed` 같은 PTY의 실패로 답했다. 검증: port가 end 이벤트를 붙잡는 test의 Red, 그 다음 그 test, `owned_sessions_test`, `child_reaped`의 PTY test의 Green.
 - S277-3: completion directory를 group이 쓸 수 있는 Linux runner에서도 CI run이 zsh test를 통과하고, `image_reattach_test`는 terminal이 다음 row로 넘긴 입력 command를 찾는다.
