@@ -2541,6 +2541,26 @@ struct ProcessesSent {
     failure: Option<String>,
 }
 
+/// Sends the event `alternate` with `alternate`, the state of the alternate screen of the engine, when it differs from `sent`, the state of
+/// the last `alternate` event of the surface, which a `None` makes differ. The event follows the engine and not the frames, so
+/// a region that draws no frame and a surface without image receive it (docs/spec/vt-core.md#alternate-state).
+async fn send_alternate(
+    surface_id: &str,
+    alternate: AlternateRows,
+    sent: &mut Option<AlternateRows>,
+    output_tx: &OutputSink,
+) -> bool {
+    if *sent == Some(alternate) {
+        return true;
+    }
+    let event = json!({"surface": surface_id, "body": {"event": "alternate", "active": alternate.active, "history": alternate.history, "dropped": alternate.dropped}});
+    if output_tx.send(event.to_string()).await.is_err() {
+        return false;
+    }
+    *sent = Some(alternate);
+    true
+}
+
 /// Reads the process list of the terminal of the session and sends the event `processes` when it
 /// differs from the list sent before, or `{event: "processes", error}` once for a failed read; then
 /// sets the watches of the members of the jobs and reads again when a member ended before its watch
@@ -4461,6 +4481,10 @@ async fn surface_task(
     // The last process list of the session that the event `processes` sent, and the kqueue that watches the members of its
     // jobs (core docs/spec/process-list.md#session-state).
     let mut processes_sent = ProcessesSent::default();
+    // The state of the alternate screen that the page of the surface holds: the last event `alternate` sent it, a page that
+    // opens or attaches holds the primary screen without kept rows, and None stands for a client whose state is not known
+    // (docs/spec/vt-core.md#alternate-state).
+    let mut alternate_sent: Option<AlternateRows> = Some(AlternateRows::default());
     let mut process_watch = match crate::platform::process_watch::ProcessWatch::new() {
         Ok(watch) => watch,
         Err(reason) => {
@@ -4733,6 +4757,10 @@ async fn surface_task(
                         if image_state.is_none() && !open_if_hidden(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, open_requested, &requested_image, &hidden_image, &requested_shell, &mut session_id, &mut engine).await {
                             return;
                         }
+                        // The page that opens holds the primary screen, also when it starts again on a surface that the
+                        // service kept, so it receives the current state when that differs.
+                        alternate_sent = Some(AlternateRows::default());
+                        if session_id.is_some() && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
                     }
                     SurfaceCommand::MessagesRegister { folder } => {
                         let response = match messages.as_ref() {
@@ -4803,6 +4831,9 @@ async fn surface_task(
                         let image_released = requested_image.take().is_some();
                         // The reconnected client holds no screen of the surface, so its first screen is the full form.
                         screens.forget();
+                        // Nor is the state of the alternate screen that it holds known, so it receives the current one.
+                        alternate_sent = None;
+                        if session_id.is_some() && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
                         if !headless
                             && let Some(session_id) = session_id.as_deref() {
                             let response = json!({
@@ -5899,6 +5930,9 @@ async fn surface_task(
                         if attached && attached_session.as_deref() == Some(session.as_str()) {
                             let response = json!({"surface": surface_id, "body": {"session": session, "attached": true}});
                             if output_tx.reply(response).await.is_err() { return; }
+                            // The view that attaches again holds the primary screen.
+                            alternate_sent = Some(AlternateRows::default());
+                            if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
                             continue;
                         }
                         if session_id.is_some() {
@@ -5925,6 +5959,9 @@ async fn surface_task(
                                 );
                                 let response = json!({"surface": surface_id, "body": {"session": session, "attached": true}});
                                 if output_tx.reply(response).await.is_err() { return; }
+                                // The view that attaches holds the primary screen; the output of the attach, which draws the
+                                // screen of the session, sends the state when it differs.
+                                alternate_sent = Some(AlternateRows::default());
                             }
                             Err(error) => {
                                 let response = json!({"surface": surface_id, "body": {"error": error}});
@@ -6202,6 +6239,7 @@ async fn surface_task(
                                     read.synced = engine.sync_deadline().is_none()
                                         && engine.synchronized_end().is_some_and(|update| update > read.opened);
                                 }
+                                if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
                                 // Semantic invalidation follows engine mutation, independently
                                 // of a raster copy, frame request or drawing visibility. Unwatched
                                 // surfaces prepare and send no notification.

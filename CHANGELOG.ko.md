@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S296: 사이드카는 alternate screen의 상태를 바꾸는 출력마다, 그리고 페이지의 open, 반복 attach, reconnect마다 이벤트 `alternate`를 보낸다. 영역이 frame을 그리지 않는 동안과 image가 없는 표면에서도 보내므로 `terminal.session`이 엔진이 보이는 화면을 따른다.
 - S278: version 0.0.52가 S277의 darwin-arm64와 linux-x64 release 파일로 릴리즈됐다.
 - S277-5: workflow의 release test는 GNU make가 directory를 출력하는 `make test` 안에서도 `make -n release`의 command를 읽는다.
 - S277-4: program이 끝난 owned session은 child의 reap부터, end 이벤트가 session에 도착하기 전의 시간을 포함해 각 `resize`, `input`, `paste`, `read`, `attach`에 `session <id> is not open`으로 답한다. 그 시간에는 `resize failed: session master is closed` 같은 PTY의 실패로 답했다. 검증: port가 end 이벤트를 붙잡는 test의 Red, 그 다음 그 test, `owned_sessions_test`, `child_reaped`의 PTY test의 Green.
