@@ -1,5 +1,6 @@
 # Changelog
 
+- S277-5: The release test of the workflows reads the commands of `make -n release` also inside `make test`, where GNU make otherwise prints its directory.
 - S277-4: An owned session whose program ended answers each `resize`, `input`, `paste`, `read` and `attach` with `session <id> is not open` from the reaping of its child, including the time before its end event reaches the session, which answered the failure of the PTY such as `resize failed: session master is closed`. Verification: Red of the test whose port holds the end event, then Green of that test, `owned_sessions_test` and the PTY test of `child_reaped`.
 - S277-3: The CI run passes the zsh tests on Linux runners whose completion directories a group can write, and `image_reattach_test` finds a typed command that the terminal wrapped onto the next row.
 - S277-2: CI runs `make test` on macOS and Linux runners, and the release run builds the release file on each runner and publishes both under one tag, so the release has a linux-x64 artifact. Verification: Red of the workflow test (`ci.yml must run on darwin-arm64 and linux-x64 runners`), then Green (the workflow tests pass).

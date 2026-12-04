@@ -29,7 +29,9 @@ test("the release writes the npm pack file of the sidecar and downloads no core 
 });
 
 test("make release writes the npm pack file of vt-alacritty named with the platform into the folder that OUT names", { timeout: 30000 }, () => {
-  const result = spawnSync("make", ["-n", "release", "OUT=/releases"], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 25000 });
+  // A make that runs inside another make, as `make test` runs this test, prints its directory around the commands unless it is
+  // told not to.
+  const result = spawnSync("make", ["--no-print-directory", "-n", "release", "OUT=/releases"], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 25000 });
   assert.equal(result.status, 0, result.stderr);
   const pack = result.stdout.trim().split("\n").at(-1);
   assert.match(pack, /npm pack --silent --pack-destination \/releases/, `make release runs ${JSON.stringify(pack)}`);
