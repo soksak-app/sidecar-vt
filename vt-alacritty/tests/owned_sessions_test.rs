@@ -12,12 +12,14 @@ use engine::AlacrittyEngine;
 use serde_json::{Value, json};
 use soksak_sidecar_vt_core::events::{EventLog, Events, Options};
 use soksak_sidecar_vt_core::protocol::{
-    PersistentOwner, PersistentRegistry, SessionPort, serve_with_registry,
+    DaemonEvent, PersistentOwner, PersistentRegistry, Processes, SessionPort, ShellRequest,
+    serve_with_registry,
 };
-use soksak_sidecar_vt_core::{Engine, LocalSessionPort, pty::PtyService};
+use soksak_sidecar_vt_core::{Engine, LocalSessionPort, pty, pty::PtyService};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+use tokio::sync::{Notify, mpsc};
 
 /// The longest wait for one reply.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,16 +46,33 @@ fn start_service_logging(
     owner: &str,
     folder: &std::path::Path,
 ) -> Service {
-    start_service_with(registry, owner, folder, None).0
+    start_service_with(registry, owner, folder, None, None).0
+}
+
+/// Starts the service of `start_service` whose session ports hold the end of each session at `held` (`HeldEndPort`).
+fn start_service_holding_ends(owner: &str, held: Arc<HeldEnds>) -> Service {
+    let logs = tempfile::tempdir().expect("create the folder of the events");
+    let mut service = start_service_with(
+        PersistentRegistry::new(),
+        owner,
+        logs.path(),
+        None,
+        Some(held),
+    )
+    .0;
+    service._logs = Some(logs);
+    service
 }
 
 /// Starts the service of `start_service` with its events in `folder` under the policy file `policy`, or the default policy, and returns
-/// the writer of its events, which the test flushes before it reads the files of `folder`.
+/// the writer of its events, which the test flushes before it reads the files of `folder`. With `held`, each session port is a
+/// `HeldEndPort`.
 fn start_service_with(
     registry: Arc<PersistentRegistry>,
     owner: &str,
     folder: &std::path::Path,
     policy: Option<std::path::PathBuf>,
+    held: Option<Arc<HeldEnds>>,
 ) -> (Service, Events) {
     let mut options = Options::service(
         folder.to_path_buf(),
@@ -68,10 +87,17 @@ fn start_service_with(
     let writer = events.clone();
     let port_events = events.clone();
     let factory = Arc::new(move || {
-        Arc::new(LocalSessionPort::new_with_owner(
+        let port = LocalSessionPort::new_with_owner(
             Arc::new(PtyService::new(port_events.clone())),
             String::new(),
-        )) as Arc<dyn SessionPort>
+        );
+        match &held {
+            Some(held) => Arc::new(HeldEndPort {
+                port,
+                held: Arc::clone(held),
+            }) as Arc<dyn SessionPort>,
+            None => Arc::new(port) as Arc<dyn SessionPort>,
+        }
     });
     let owner = PersistentOwner {
         close: Arc::new(|| Ok(())),
@@ -123,6 +149,66 @@ impl Service {
                 return value["body"].clone();
             }
         }
+    }
+}
+
+/// The end events that the session ports of a service hold: `reached` is notified when the end of a session reaches its port, which
+/// holds the end until `release` is notified.
+#[derive(Default)]
+struct HeldEnds {
+    reached: Notify,
+    release: Notify,
+}
+
+/// The port of a real PTY whose events hold the end of the session at `held`. The PTY service sends that end after it reaped the
+/// child and closed the master and the writer of the session, so while the port holds it, the session has ended and its task has
+/// not received the end.
+struct HeldEndPort {
+    port: LocalSessionPort,
+    held: Arc<HeldEnds>,
+}
+
+#[async_trait::async_trait]
+impl SessionPort for HeldEndPort {
+    async fn open(&self, request: &ShellRequest, cols: u16, rows: u16) -> Result<String, String> {
+        self.port.open(request, cols, rows).await
+    }
+    async fn write(
+        &self,
+        session_id: &str,
+        origin: pty::WriteOrigin,
+        data: Arc<[u8]>,
+    ) -> Result<pty::WriteCompletion, String> {
+        self.port.write(session_id, origin, data).await
+    }
+    async fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        self.port.resize(session_id, cols, rows).await
+    }
+    async fn close(&self, session_id: &str) -> Result<(), String> {
+        self.port.close(session_id).await
+    }
+    async fn get_events(&self) -> mpsc::Receiver<DaemonEvent> {
+        let mut events = self.port.get_events().await;
+        let (forward, held_events) = pty::output_channel();
+        let held = Arc::clone(&self.held);
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                if matches!(event, DaemonEvent::Exit { .. }) {
+                    held.reached.notify_one();
+                    held.release.notified().await;
+                }
+                if forward.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        held_events
+    }
+    fn processes(&self, session_id: &str) -> Result<Processes, String> {
+        self.port.processes(session_id)
+    }
+    fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
+        self.port.child_reaped(session_id)
     }
 }
 
@@ -610,6 +696,61 @@ async fn the_end_of_the_shell_ends_the_session() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(refusal, format!("session {session} is not open"));
+}
+
+/// A request that arrives after the PTY service reaped the child of a session and closed its master and writer, and before the end
+/// event of the session reaches the task of the session, finds the session ended: each answer is `session <id> is not open`, and
+/// the end event that follows still sends `session.ended`.
+#[tokio::test]
+async fn a_request_between_the_end_of_the_program_and_its_end_event_finds_the_session_not_open() {
+    let held = Arc::new(HeldEnds::default());
+    let mut service = start_service_holding_ends("o1", Arc::clone(&held));
+    let session = service
+        .open_session("o1", "c1", shell_params("printf DONE"))
+        .await;
+    tokio::time::timeout(REPLY_TIMEOUT, held.reached.notified())
+        .await
+        .expect("the end of the session did not reach its port");
+    let requests = [
+        (
+            "o1",
+            "r1",
+            json!({"operation": "resize", "session": session, "size": size(600.0, 300.0, 2.0)}),
+        ),
+        (
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "typed"}),
+        ),
+        (
+            "o1",
+            "p1",
+            json!({"operation": "paste", "session": session, "text": "pasted"}),
+        ),
+        ("o1", "d1", json!({"operation": "read", "session": session})),
+        (
+            "t1",
+            "a1",
+            json!({"operation": "attach", "session": session}),
+        ),
+    ];
+    let mut answers = Vec::new();
+    for (surface, cid, body) in requests {
+        service.send(surface, cid, body).await;
+        answers.push((cid, service.reply(cid).await["error"].clone()));
+    }
+    let not_open = json!(format!("session {session} is not open"));
+    assert_eq!(
+        answers,
+        ["r1", "i1", "p1", "d1", "a1"].map(|cid| (cid, not_open.clone()))
+    );
+    held.release.notify_one();
+    let event = service
+        .line_where("the session.ended event", |value| {
+            value["body"]["event"] == "session.ended"
+        })
+        .await;
+    assert_eq!(event["body"]["session"], session.as_str());
 }
 
 #[tokio::test]
@@ -1490,7 +1631,7 @@ async fn the_attach_and_each_input_of_a_surface_record_the_session_that_they_rea
     .expect("write the policy file");
     let logs = folder.path().join("logs");
     let (mut service, events) =
-        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy));
+        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy), None);
     let session = service.open_session("o1", "c1", cat_params()).await;
     assert_eq!(service.attach("t1", "a1", &session).await["attached"], true);
     service
@@ -1556,7 +1697,7 @@ async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_a
     .expect("write the policy file");
     let logs = folder.path().join("logs");
     let (mut service, events) =
-        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy));
+        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy), None);
     let session = service
         .open_session("o1", "c1", shell_params("read line; exit 0"))
         .await;

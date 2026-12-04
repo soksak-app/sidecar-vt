@@ -798,6 +798,7 @@ async fn the_end_of_the_child_fails_queued_input_and_closes_the_master() {
         service.pty_measurement(&session_id).unwrap_err(),
         "session master is closed"
     );
+    assert_eq!(service.child_reaped(&session_id), Ok(true));
     assert_eq!(service.session_count(), 1, "child exit removed the entry");
     assert!(
         named(&events, "sidecar.vt.kill").is_empty(),
@@ -806,6 +807,38 @@ async fn the_end_of_the_child_fails_queued_input_and_closes_the_master() {
     service.close(&session_id).unwrap();
     assert_eq!(service.session_count(), 0);
     assert!(!named(&events, "sidecar.vt.kill").is_empty());
+}
+
+/// The reaping of the child answers false while the child waits for its input and true when its end reaches the consumer, at
+/// which point the master and the writer of the session are closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_reaping_of_the_child_is_answered_before_its_end_reaches_the_consumer() {
+    let _test_lock = crate::platform::pty::native_pty_test_lock();
+    let events = crate::events::test_support::TestEvents::new();
+    let service = PtyService::new(events.handle());
+    let (tx, mut rx) = crate::pty::output_channel();
+    let session_id = service
+        .open(
+            "/bin/sh",
+            &["-c".into(), "read line".into()],
+            None,
+            80,
+            24,
+            tx,
+        )
+        .expect("PTY setup failed; environmental PTY errors must fail this test");
+    assert_eq!(service.child_reaped(&session_id), Ok(false));
+    let written = service
+        .write(&session_id, WriteOrigin::Person, &b"end\n"[..])
+        .unwrap();
+    assert_eq!(written.await.unwrap(), Ok(()));
+    output_until_exit(&mut rx).await;
+    assert_eq!(service.child_reaped(&session_id), Ok(true));
+    service.close(&session_id).unwrap();
+    assert_eq!(
+        service.child_reaped(&session_id),
+        Err(format!("session {session_id} not found"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

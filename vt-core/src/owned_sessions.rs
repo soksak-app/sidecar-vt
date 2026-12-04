@@ -149,8 +149,14 @@ impl OwnedSessions {
         let mut listed = Vec::new();
         for (session, entry) in &mut self.entries {
             settle(entry, log).await;
-            if entry.ended {
-                continue;
+            match program_ended(entry) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                // The session is listed, because its end is not known.
+                Err(error) => log.record_error(
+                    "owned session",
+                    format!("session {session}: the end of the session was not read: {error}"),
+                ),
             }
             listed.push(json!({
                 "session": session,
@@ -295,6 +301,17 @@ async fn settle(entry: &mut Entry, log: &Events) {
     }
 }
 
+/// Whether the shell or program of a session ended: the session is settled as ended, or its port reaped its child. The port
+/// closes the master and the writer of the session after it reaped the child and before the end event of the session reaches
+/// the task of the session, which settles the end, so the reaping is the first fact of the end
+/// (docs/spec/vt-core.md#owned-session-operations).
+fn program_ended(entry: &Entry) -> Result<bool, String> {
+    match &entry.port {
+        Some(port) if !entry.ended => port.child_reaped(&entry.pty),
+        _ => Ok(true),
+    }
+}
+
 /// Returns the entry of a session after its end is settled. A missing session and an ended one are both not open.
 async fn open_entry<'a>(
     table: &'a mut OwnedSessions,
@@ -306,10 +323,21 @@ async fn open_entry<'a>(
         .get_mut(session)
         .ok_or_else(|| format!("session {session} is not open"))?;
     settle(entry, log).await;
-    if entry.ended {
+    if program_ended(entry)? {
         return Err(format!("session {session} is not open"));
     }
     Ok(entry)
+}
+
+/// The answer to a failed port operation of a session that `open_entry` found open: `session <id> is not open` when the port
+/// reaped the child of the session meanwhile, because the master and the writer of a session close at the end of its child
+/// (`program_ended`), and `failure` otherwise.
+fn port_failure(port: &dyn SessionPort, pty: &str, session: &str, failure: String) -> String {
+    match port.child_reaped(pty) {
+        Ok(true) => format!("session {session} is not open"),
+        Ok(false) => failure,
+        Err(error) => format!("{failure}; the end of the session was not read: {error}"),
+    }
 }
 
 async fn open(
@@ -472,7 +500,14 @@ async fn resize(
         .ok_or_else(|| format!("session {session} is not open"))?;
     port.resize(&entry.pty, columns, rows)
         .await
-        .map_err(|error| format!("resize failed: {error}"))?;
+        .map_err(|error| {
+            port_failure(
+                port.as_ref(),
+                &entry.pty,
+                &session,
+                format!("resize failed: {error}"),
+            )
+        })?;
     let control = entry
         .control
         .as_ref()
@@ -572,14 +607,22 @@ async fn write_text(
     if bytes.is_empty() {
         return Ok(json!({"session": session}));
     }
+    let failed = |error| {
+        port_failure(
+            port.as_ref(),
+            &pty,
+            &session,
+            format!("{operation} failed: {error}"),
+        )
+    };
     let completion = port
         .write(&pty, crate::pty::WriteOrigin::Person, Arc::from(bytes))
         .await
-        .map_err(|error| format!("{operation} failed: {error}"))?;
+        .map_err(failed)?;
     completion
         .await
         .map_err(|_| WRITE_LOST.to_string())?
-        .map_err(|error| format!("{operation} failed: {error}"))?;
+        .map_err(failed)?;
     Ok(json!({"session": session}))
 }
 
@@ -673,7 +716,14 @@ pub(crate) async fn attach(
         .ok_or_else(|| format!("session {session} is not open"))?;
     port.resize(&entry.pty, columns, rows)
         .await
-        .map_err(|error| format!("attach failed: {error}"))?;
+        .map_err(|error| {
+            port_failure(
+                port.as_ref(),
+                &entry.pty,
+                session,
+                format!("attach failed: {error}"),
+            )
+        })?;
     let control = entry
         .control
         .clone()
@@ -748,6 +798,9 @@ impl SessionPort for AttachedPort {
     }
     fn process_surface(&self, pid: u32) -> Result<Option<crate::pty::SurfaceProcess>, String> {
         self.port.process_surface(pid)
+    }
+    fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
+        self.port.child_reaped(session_id)
     }
 }
 

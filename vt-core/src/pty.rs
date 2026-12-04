@@ -738,6 +738,15 @@ impl PtyService {
         self.sessions().len()
     }
 
+    /// Whether the reaper thread of the session reaped its child. The reaper records the reaping before the I/O task of the
+    /// session closes the writer and the master and before the end of the session is sent, so a request that finds the
+    /// writer or the master closed by the end of the child reads true here (docs/spec/vt-core.md#owned-session-operations).
+    pub fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
+        let session = self.session(session_id)?;
+        let reaped = session.recover(&session.child, "child").reaped.is_some();
+        Ok(reaped)
+    }
+
     pub fn process_id(&self, session_id: &str) -> Result<u32, String> {
         let session = self.session(session_id)?;
         let process_id = session.recover(&session.child, "child").child.process_id();
@@ -1004,6 +1013,9 @@ async fn session_io(mut io: SessionIo) {
     };
     // A process with unread terminal output exits only after that output drains or the master
     // closes, and the reads may have stopped, so the descriptors close before the wait for the child.
+    // Between this close and the end event, a resize or a write of the session fails on the closed
+    // master or writer; when the child ended, the reaper recorded it before this task left its loop,
+    // and `child_reaped` tells that failure apart from a failure of an open session.
     session.recover(&session.master, "master").take();
     drop(stream);
     if last_output > 0 {

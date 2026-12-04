@@ -37,6 +37,8 @@ pkg-config = "0.3"
 serde_json = "1"
 
 [dev-dependencies]
+# The session ports of the tests implement the asynchronous trait `SessionPort` of vt-core.
+async-trait = "0.1"
 libc = "0.2"
 # The host of the tests reads the socket of the service with recvmsg (vt-core/tests/support/host_output_test.rs).
 nix = { version = "0.27", features = ["socket", "uio"] }

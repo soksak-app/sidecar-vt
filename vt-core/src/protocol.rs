@@ -1542,6 +1542,12 @@ pub trait SessionPort: Send + Sync {
     fn process_surface(&self, _pid: u32) -> Result<Option<crate::pty::SurfaceProcess>, String> {
         Err("process queries are not supported".to_string())
     }
+    /// Whether the port reaped the child of the session. The port closes the master and the writer of a session whose child
+    /// ended before it sends the end event of the session, so a failure of that time is told apart through this answer
+    /// (docs/spec/vt-core.md#owned-session-operations). A port that does not provide it fails explicitly.
+    fn child_reaped(&self, _session_id: &str) -> Result<bool, String> {
+        Err("child queries are not supported".to_string())
+    }
 }
 
 /// Envelope of a message received from the host
@@ -8294,6 +8300,10 @@ impl SessionPort for LocalSessionPort {
 
     fn process_surface(&self, pid: u32) -> Result<Option<crate::pty::SurfaceProcess>, String> {
         Ok(self.service.process_surface(pid))
+    }
+
+    fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
+        self.service.child_reaped(session_id)
     }
 
     async fn get_events(&self) -> mpsc::Receiver<DaemonEvent> {

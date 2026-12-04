@@ -952,6 +952,7 @@ name = "soksak-sidecar-vt-alacritty"
 version = "0.0.51"
 dependencies = [
  "alacritty_terminal",
+ "async-trait",
  "base64 0.22.1",
  "compact_str",
  "libc",
