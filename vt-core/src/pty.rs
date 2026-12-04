@@ -5,8 +5,7 @@
 
 use crate::events::{Events, Level, Subject};
 use crate::platform::pty::{
-    KillResult, kill_process_group, master_stream, pending_input, process_group_leader,
-    wait_for_exit,
+    KillResult, kill_process_group, master_stream, pending_input, wait_for_exit,
 };
 use crate::protocol::DaemonEvent;
 use nix::sys::signal::Signal;
@@ -26,7 +25,7 @@ use uuid::Uuid;
 /// returned without substituting another shell.
 pub fn resolve_shell(request: &str) -> Result<String, String> {
     let shell = if request == "login" {
-        crate::platform::darwin::account::login_shell()?
+        crate::account::login_shell()?
     } else {
         request.to_string()
     };
@@ -259,10 +258,6 @@ pub struct PtyService {
     log: Events,
 }
 
-/// Applies the terminal locale rules to the child environment (core docs/spec/terminal-runtime.md).
-/// When the regional locale cannot be used, it sets `LC_CTYPE=UTF-8` and records that fact as an
-/// info record event.
-#[cfg(target_os = "macos")]
 /// Sets the variables that name the configuration directory and the surface of a process. The process
 /// replaces the values that its environment holds; a process without a surface has no `SOKSAK_SURFACE`.
 fn apply_surface_environment(command: &mut CommandBuilder, owner: &str, surface: &str) {
@@ -276,20 +271,31 @@ fn apply_surface_environment(command: &mut CommandBuilder, owner: &str, surface:
     }
 }
 
+/// Applies the terminal locale rules to the child environment (docs/spec/vt-core.md#terminal-session-start).
+/// When the regional locale cannot be used, it sets `LC_CTYPE` to the UTF-8 character type of the
+/// platform (`crate::platform::locale::UTF8_CTYPE`) and records that fact as an info record event; a
+/// failed read of the locale of the system is recorded as an error and leaves the codes unknown.
 fn apply_shell_locale(command: &mut CommandBuilder, log: &Events) {
-    let (language, region) = crate::platform::darwin::locale::codes();
+    let (language, region) = crate::platform::locale::codes().unwrap_or_else(|error| {
+        log.record_error("locale", &error);
+        (None, None)
+    });
     let locale = crate::locale::shell_locale(
         |name| command.get_env(name),
         language.as_deref(),
         region.as_deref(),
-        crate::platform::darwin::locale::installed,
+        crate::platform::locale::installed,
     );
     match locale {
         crate::locale::ShellLocale::Kept => {}
         crate::locale::ShellLocale::Lang(name) => command.env("LANG", name),
         crate::locale::ShellLocale::CtypeUtf8 { name } => {
-            log.record_info("locale", format!("{name} is not installed; LC_CTYPE=UTF-8"));
-            command.env("LC_CTYPE", "UTF-8");
+            let ctype = crate::platform::locale::UTF8_CTYPE;
+            log.record_info(
+                "locale",
+                format!("{name} is not installed; LC_CTYPE={ctype}"),
+            );
+            command.env("LC_CTYPE", ctype);
         }
     }
 }
@@ -421,7 +427,6 @@ impl PtyService {
         }
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        #[cfg(target_os = "macos")]
         apply_shell_locale(&mut command, &self.log);
 
         let mut child = pair
@@ -433,7 +438,10 @@ impl PtyService {
         } else {
             Some(surface_process_of(surface, child.as_mut())?)
         };
-        let process_group = process_group_leader(pair.master.as_ref());
+        // The child starts a new session (setsid) before its program starts, so its process group is its pid. The
+        // foreground group of the terminal names it only while the terminal of the child is open: Linux clears it when
+        // the last process of the session closes the terminal, so a child that ended at once would leave no group to kill.
+        let process_group = child.process_id().map(|pid| pid as i32);
         // The child sets its session and its controlling terminal before its program starts, and the spawn returns after
         // the start, so the device is set.
         let terminal = shell_terminal(child.process_id());
@@ -577,11 +585,21 @@ impl PtyService {
         Ok(PtyMeasurement { pending, written })
     }
 
+    /// The cumulative number of child output bytes that the reader of an open session has read, the `written` of
+    /// `pty_measurement`, which every platform measures.
+    pub fn written_output(&self, session_id: &str) -> Result<u64, String> {
+        let session = self.session(session_id)?;
+        if *session.recover(&session.closed, "closed") {
+            return Err("session is closed".into());
+        }
+        Ok(*session.recover(&session.written_output, "written_output"))
+    }
+
     /// The process list of the terminal of the session: the foreground program, the background jobs
     /// and the processes that the sidecar watches for the events of the jobs (core
     /// docs/spec/process-list.md).
     pub fn processes(&self, session_id: &str) -> Result<crate::process_list::Processes, String> {
-        use crate::platform::darwin::{process_group, process_info};
+        use crate::platform::{process_group, process_info};
         use crate::process_list::{Job, Processes, entries, job_members};
         let session = self.session(session_id)?;
         let foreground = {
@@ -778,7 +796,7 @@ fn surface_process_of(surface: &str, child: &mut dyn Child) -> Result<SurfacePro
         .process_id()
         .ok_or_else(|| format!("start the process of {surface}: the child has no process id"))
         .and_then(|pid| {
-            crate::platform::darwin::process_info::start(pid as i32)
+            crate::platform::process_info::start(pid as i32)
                 .map_err(|error| format!("start the process of {surface}: {error}"))
         });
     match started {
@@ -801,15 +819,8 @@ fn surface_process_of(surface: &str, child: &mut dyn Child) -> Result<SurfacePro
 fn shell_terminal(pid: Option<u32>) -> Result<(i32, u32), String> {
     let pid =
         pid.ok_or("read the terminal of the session: the session has no shell process")? as i32;
-    let device = crate::platform::darwin::process_group::info(pid)
-        .map_err(|error| format!("read the terminal of the session: process {pid}: {error}"))?
-        .e_tdev;
-    // NODEV of sys/types.h, (dev_t)-1, which the libc crate does not export.
-    if device == u32::MAX {
-        return Err(format!(
-            "read the terminal of the session: process {pid} has no controlling terminal"
-        ));
-    }
+    let device = crate::platform::process_group::controlling_terminal(pid)
+        .map_err(|error| format!("read the terminal of the session: {error}"))?;
     Ok((pid, device))
 }
 
@@ -884,7 +895,18 @@ async fn session_io(mut io: SessionIo) {
                 };
                 match ready.try_io(|stream| stream.get_ref().read(&mut buffer)) {
                     Err(_would_block) => {}
+                    // A read of the master after the last process closed the slave returns 0 on macOS and fails with
+                    // EIO on Linux once the output that the terminal held was read; both are the end of the output.
                     Ok(Ok(0)) => {
+                        session.log.emit_for(
+                            Level::Info,
+                            "sidecar.vt.pty_eof",
+                            Subject::session(&session.id, &[]),
+                            &serde_json::json!({}),
+                        );
+                        reading = false;
+                    }
+                    Ok(Err(error)) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {
                         session.log.emit_for(
                             Level::Info,
                             "sidecar.vt.pty_eof",

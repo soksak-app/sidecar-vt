@@ -1,11 +1,10 @@
 // The removal of the socket of a previous service reports a failed check of its endpoint file.
-#![cfg(target_os = "macos")]
 #[path = "support/events_test.rs"]
 mod events_test;
 
 use std::os::unix::fs::PermissionsExt;
 
-use soksak_sidecar_vt_core::platform::darwin::service::remove_previous_socket;
+use soksak_sidecar_vt_core::service::remove_previous_socket;
 
 // A service folder without search permission makes the check of its endpoint file fail, which is not an absence.
 #[test]

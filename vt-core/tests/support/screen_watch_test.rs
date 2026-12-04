@@ -19,7 +19,7 @@ async fn fixture_with_port() -> (
         Box::new(engine) as Box<dyn Engine>
     });
     let (mut input, reader) = tokio::io::duplex(1 << 20);
-    let (writer, output) = tokio::io::duplex(16 * 1024 * 1024);
+    let (writer, output) = crate::host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine, reader, writer, factory));
     let mut lines = tokio::io::BufReader::new(output).lines();
     input.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}

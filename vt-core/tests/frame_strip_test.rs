@@ -1,7 +1,5 @@
 use soksak_sidecar_vt_core::TerminalTheme;
-use soksak_sidecar_vt_core::platform::darwin::frame::{
-    CursorRender, Frame, UnfocusedCursor, metrics,
-};
+use soksak_sidecar_vt_core::frame::{CursorRender, Frame, UnfocusedCursor, metrics};
 use soksak_sidecar_vt_core::protocol::{
     Cell, Cursor, CursorShape, InlineImagePlacement, Preedit, Screen,
 };
@@ -362,7 +360,7 @@ fn the_strip_frame_draws_only_the_strips_of_changed_rows() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn an_image_surface_of_a_session_draws_on_the_strip_frame() {
-    use soksak_sidecar_vt_core::platform::darwin::frame::default_font;
+    use soksak_sidecar_vt_core::frame::default_font;
     use soksak_sidecar_vt_core::platform::{ImageConfiguration, ImageState};
     let configuration = ImageConfiguration {
         name: "view".to_string(),

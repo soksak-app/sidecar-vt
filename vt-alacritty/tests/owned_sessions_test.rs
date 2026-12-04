@@ -5,6 +5,8 @@
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -61,7 +63,7 @@ fn start_service_with(
     let events: Events =
         Arc::new(EventLog::start(options).expect("start the writer of the events"));
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let writer = events.clone();
     let port_events = events.clone();

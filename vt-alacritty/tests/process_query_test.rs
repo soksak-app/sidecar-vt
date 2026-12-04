@@ -5,6 +5,8 @@
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -16,6 +18,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 
 /// The number of lines a wait reads before it fails. A wait that reads this many lines without its line has failed.
 const LINE_LIMIT: usize = 200;
+
+/// How far the start time of the process table can lie before the true start. macOS holds microseconds. Linux states the
+/// boot time in whole seconds and the start in clock ticks of 10 ms, and core computes the start from both
+/// (core docs/spec/sidecars.md#process-identity), so it can lie up to one second and one tick before.
+#[cfg(target_os = "macos")]
+const START_PRECISION_MS: u64 = 1;
+#[cfg(target_os = "linux")]
+const START_PRECISION_MS: u64 = 1010;
 
 /// The milliseconds since the Unix epoch now.
 fn now_ms() -> u64 {
@@ -112,7 +122,7 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let factory = make_default_session_port_factory(log.clone());
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(1 << 20);
+    let (serve_out, from_serve) = host_output::pair(1 << 20);
     let handle = log.clone();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -144,7 +154,7 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
         .unwrap_or_else(|error| panic!("the notice names no process id: {message}: {error}"));
 
     // A process of a session of tab-a answers with its surface and the start time of the process table, which is at most
-    // 1 ms before the start of the opening, because the table holds microseconds.
+    // START_PRECISION_MS before the start of the opening.
     let answer = process_answer(&mut to_serve, &mut lines, process, 1).await;
     let answer = answer.unwrap_or_else(|| {
         panic!("the service gave no answer to the query of the session process")
@@ -158,7 +168,7 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
         .as_u64()
         .unwrap_or_else(|| panic!("the answer has no start time: {answer}"));
     assert!(
-        before - 1 <= started && started <= after,
+        before - START_PRECISION_MS <= started && started <= after,
         "the start time {started} is not between {before} and {after}: {answer}"
     );
 

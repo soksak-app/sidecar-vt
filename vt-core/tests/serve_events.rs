@@ -6,6 +6,8 @@
 mod catalog_test;
 #[path = "support/events_test.rs"]
 mod events_test;
+#[path = "support/host_output_test.rs"]
+mod host_output;
 
 use events_test::TestEvents;
 
@@ -232,7 +234,7 @@ async fn serve_with(
     input: &[u8],
 ) -> Vec<String> {
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -282,7 +284,7 @@ async fn serve_until(
     until: &str,
 ) {
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -419,7 +421,7 @@ async fn serve_slowly(
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(output_capacity);
+    let (serve_out, from_serve) = host_output::pair(output_capacity);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -680,7 +682,7 @@ async fn an_inline_image_command_that_cannot_be_applied_is_an_error_record() {
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -1473,7 +1475,7 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -1602,7 +1604,7 @@ async fn each_mouse_mode_change_and_each_wheel_route_is_recorded_with_the_modes_
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -1721,7 +1723,7 @@ async fn a_request_in_progress_after_the_bound_is_the_event_request_waiting_with
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -1802,7 +1804,7 @@ async fn serve_answered() -> AnsweredSurface {
     let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
         Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = events.handle();
     tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -1953,7 +1955,7 @@ impl HostedSurface {
         let factory: Arc<dyn Fn() -> Arc<dyn SessionPort> + Send + Sync> =
             Arc::new(move || port.clone() as Arc<dyn SessionPort>);
         let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-        let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+        let (serve_out, from_serve) = host_output::pair(64 * 1024);
         let handle = events.handle();
         tokio::spawn(async move {
             let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;

@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 
 use soksak_sidecar_vt_core::DaemonEvent;
 use soksak_sidecar_vt_core::locale::{ShellLocale, shell_locale};
-use soksak_sidecar_vt_core::platform::darwin::locale::installed;
+use soksak_sidecar_vt_core::platform::locale::{UTF8_CTYPE, installed};
 use soksak_sidecar_vt_core::pty::PtyService;
 use tokio::time::{Duration, timeout};
 
@@ -123,7 +123,7 @@ fn a_macos_locale_without_a_language_or_region_sets_lc_ctype() {
 
 #[test]
 fn the_c_library_knows_installed_locales_only() {
-    assert!(installed("UTF-8"));
+    assert!(installed(UTF8_CTYPE));
     assert!(installed("en_US.UTF-8"));
     assert!(!installed("xx_XX.UTF-8"));
     assert!(!installed("en_US.UTF-8\0"));

@@ -4,7 +4,7 @@ use engine::AlacrittyEngine;
 use soksak_sidecar_vt_core::Engine;
 use soksak_sidecar_vt_core::arguments;
 use soksak_sidecar_vt_core::events::EventLog;
-use soksak_sidecar_vt_core::platform::darwin::stall_sample::sample_threads;
+use soksak_sidecar_vt_core::platform::stall_sample::sample_threads;
 use soksak_sidecar_vt_core::service::{canonical_config_dir, record_end, serve_persistent};
 use soksak_sidecar_vt_core::stall;
 use std::sync::Arc;

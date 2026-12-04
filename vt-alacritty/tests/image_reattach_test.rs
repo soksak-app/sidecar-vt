@@ -6,6 +6,8 @@
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -42,7 +44,7 @@ impl Hosted {
             .expect("start the writer of the events"),
         );
         let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-        let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+        let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
         let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
         let port_events = events.clone();
         let factory = Arc::new(move || {
@@ -230,6 +232,9 @@ async fn an_image_configured_after_a_detach_draws_later_shell_output() {
         hosted.next_frame().await;
     }
 
+    // The line is typed once the shell printed its prompt: the terminal echoes a line typed earlier before the prompt, and
+    // the prompt then precedes the output of the line on its row.
+    hosted.screen_until(|row| !row.is_empty()).await;
     hosted.type_line(&format!("sleep 0.5; echo {MARKER}")).await;
     hosted
         .screen_until(|row| row.ends_with(&format!("echo {MARKER}")))

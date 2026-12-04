@@ -1,16 +1,35 @@
+//! The platform code. Each operating system implements the same modules under `platform/<os>/`, and the rest of the
+//! crate reaches them through the names that this module exports.
+
+#[cfg(target_os = "macos")]
 pub mod darwin;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod pty;
 
 #[cfg(target_os = "macos")]
-pub use crate::platform::darwin::service;
+pub use crate::platform::darwin::{
+    file_watch, locale, process_group, process_info, process_watch, stall_sample,
+};
+#[cfg(target_os = "linux")]
+pub use crate::platform::linux::{
+    file_watch, locale, process_group, process_info, process_watch, stall_sample,
+};
 
 #[cfg(target_os = "macos")]
-pub use crate::platform::darwin::frame::{
+pub(crate) use crate::platform::darwin::frame::image_token;
+#[cfg(target_os = "macos")]
+pub(crate) use crate::platform::darwin::pending_input::pending_input;
+#[cfg(target_os = "linux")]
+pub(crate) use crate::platform::linux::frame::image_token;
+#[cfg(target_os = "linux")]
+pub(crate) use crate::platform::linux::unsupported::pending_input;
+
+pub use crate::frame::{
     FontSelection, Frame, Metrics, TerminalFont, default_font, metrics, metrics_for,
     resolve_font_list,
 };
 
-#[cfg(target_os = "macos")]
 pub struct ImageState {
     pub name: String,
     pub generation: u64,
@@ -59,7 +78,6 @@ pub struct ImageConfiguration {
     pub scale: f32,
 }
 
-#[cfg(target_os = "macos")]
 impl ImageState {
     /// Creates the image state of a surface. Its frame is a strip frame; a frame that collects render metadata is a
     /// CoreGraphics frame, the only frame that reports it.
@@ -82,7 +100,7 @@ impl ImageState {
         } else {
             Frame::new_strip(width_px, height_px)
         }
-        .ok_or_else(|| format!("IOSurface creation failed for {width_px}x{height_px}"))?;
+        .ok_or_else(|| format!("frame creation failed for {width_px}x{height_px}"))?;
         let device_metrics = metrics_for(font, font_size, scale)?;
         Ok(ImageState {
             name,
@@ -141,30 +159,5 @@ impl ImageState {
         let cols = (self.width_px as f32 / self.metrics.cell_width) as u16;
         let edge = ((x / cell_width + 0.5).floor() as u16).min(cols);
         Ok((edge, row))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub struct ImageState;
-
-#[cfg(not(target_os = "macos"))]
-impl ImageState {
-    pub fn new(
-        _name: String,
-        _generation: u64,
-        _raster: u64,
-        _width_px: u32,
-        _height_px: u32,
-        _scale: f32,
-    ) -> Result<ImageState, String> {
-        Err("terminal images are not implemented on this operating system".to_string())
-    }
-
-    pub fn selection_cell(&self, _x: f64, _y: f64) -> Result<(u16, u16), String> {
-        Err("terminal selection is not implemented on this operating system".to_string())
-    }
-
-    pub fn selection_edge(&self, _x: f64, _y: f64) -> Result<(u16, u16), String> {
-        Err("terminal selection is not implemented on this operating system".to_string())
     }
 }

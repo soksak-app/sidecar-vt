@@ -1,5 +1,7 @@
 #[path = "support/events_test.rs"]
 mod events_test;
+#[path = "support/host_output_test.rs"]
+mod host_output;
 use soksak_sidecar_vt_core::pty::{WriteCompletion, WriteOrigin, write_completed};
 #[path = "support/screen_watch_test.rs"]
 mod screen_watch;
@@ -8,8 +10,8 @@ mod tracked_session_port;
 
 use async_trait::async_trait;
 #[cfg(feature = "fault-injection")]
-use soksak_sidecar_vt_core::platform::darwin::frame::fault;
-use soksak_sidecar_vt_core::platform::darwin::frame::{Frame, metrics};
+use soksak_sidecar_vt_core::frame::fault;
+use soksak_sidecar_vt_core::frame::{Frame, metrics};
 use soksak_sidecar_vt_core::process_list::Processes;
 /// Serve contract integration tests that use a fake daemon
 use soksak_sidecar_vt_core::protocol::{
@@ -26,6 +28,12 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+/// The token kind of an image envelope of the platform (core docs/spec/sidecars.md#image-envelope).
+#[cfg(target_os = "macos")]
+const IMAGE_TOKEN_KIND: &str = r#""kind":"iosurface-global""#;
+#[cfg(target_os = "linux")]
+const IMAGE_TOKEN_KIND: &str = r#""kind":"memfd""#;
+
 /// The serve loop with a writer of events in a folder of its own, which lives as long as the loop
 /// runs.
 async fn serve<R, W>(
@@ -36,7 +44,7 @@ async fn serve<R, W>(
 ) -> std::io::Result<()>
 where
     R: tokio::io::AsyncRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
+    W: soksak_sidecar_vt_core::protocol::OutputWriter,
 {
     let events = events_test::TestEvents::new();
     serve_with_events(
@@ -380,7 +388,7 @@ async fn vendor_event_is_emitted_only_with_the_owning_surface_id() {
 {"surface":"owned-surface","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]7;file:///tmp/project\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let (mut to_serve, serve_in) = tokio::io::duplex(16 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let calls_for_factory = calls.clone();
     let session_port_factory = Arc::new(move || {
@@ -425,7 +433,7 @@ async fn a_request_line_over_the_message_limit_is_refused_and_ends_the_input() {
     const MESSAGE_LIMIT: usize = 67_108_864;
     let calls = Arc::new(Mutex::new(Calls::default()));
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let session_port_factory = Arc::new(move || {
         Arc::new(FakeSessionPort::new(
@@ -742,7 +750,13 @@ async fn test_a3_input_calls_write() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     // Verifies that write was called with the correct data
     let calls_lock = calls.lock().unwrap();
@@ -786,7 +800,7 @@ async fn the_cids_of_a_request_reach_the_write_it_causes() {
     let _ = serve_with_events(
         engine_factory,
         reader,
-        &mut writer,
+        host_output::HostOutput(&mut writer),
         session_port_factory,
         events.handle(),
     )
@@ -839,7 +853,13 @@ async fn pty_pending_reports_the_session_transport_measurement() {
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(
         output
@@ -875,7 +895,13 @@ async fn an_open_without_a_shell_is_rejected_without_a_session() {
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(
         output.contains(r#""reason":"open requires a shell""#),
@@ -903,7 +929,13 @@ async fn serve_open(open: &str) -> (String, Calls) {
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let calls = calls.lock().unwrap().clone();
     (String::from_utf8(writer).unwrap(), calls)
 }
@@ -959,9 +991,14 @@ async fn native_input_ack_is_not_reported_as_an_unsolicited_event() {
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
 
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .unwrap();
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .unwrap();
 
     let acknowledgements: Vec<serde_json::Value> = String::from_utf8(writer)
         .unwrap()
@@ -1008,9 +1045,14 @@ async fn each_native_preedit_update_presents_a_fresh_terminal_frame() {
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
 
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .unwrap();
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .unwrap();
 
     let frames = String::from_utf8(writer)
         .unwrap()
@@ -1036,7 +1078,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory.clone(), serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -1196,7 +1238,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         });
     });
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve_with_submission_observer(
         engine_factory,
         serve_in,
@@ -1397,7 +1439,7 @@ async fn appkit_cancel_operation_is_one_ordered_escape_and_unknown_selectors_are
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             session_port_factory,
         ),
     )
@@ -1483,7 +1525,7 @@ async fn one_ordered_input_transaction_writes_actions_once_and_applies_final_pre
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             session_port_factory,
         ),
     )
@@ -1576,7 +1618,7 @@ async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
         }
     });
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve_with_submission_observer(
         engine_factory,
         serve_in,
@@ -1733,7 +1775,7 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
     serve(
         Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>),
         std::io::Cursor::new(input.into_bytes()),
-        &mut writer,
+        host_output::HostOutput(&mut writer),
         session_port_factory,
     )
     .await
@@ -1782,7 +1824,7 @@ async fn input_write_failure_reports_submitted_batch_and_unknown_progress() {
     serve(
         Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>),
         std::io::Cursor::new(input.as_bytes()),
-        &mut writer,
+        host_output::HostOutput(&mut writer),
         session_port_factory,
     )
     .await
@@ -1841,7 +1883,7 @@ async fn an_invalid_late_input_action_rejects_the_transaction_before_any_side_ef
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             session_port_factory,
         ),
     )
@@ -1917,7 +1959,12 @@ async fn an_invalid_marked_range_is_rejected_before_preedit_changes_surface_stat
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        serve(engine_factory, reader, &mut writer, factory),
+        serve(
+            engine_factory,
+            reader,
+            host_output::HostOutput(&mut writer),
+            factory,
+        ),
     )
     .await
     .expect("invalid marked range and valid redraw complete within 2 s")
@@ -1985,7 +2032,7 @@ async fn malformed_compose_with_bytes_rejects_without_writing_or_replying_twice(
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             factory,
         ),
     )
@@ -2060,7 +2107,7 @@ async fn malformed_bytes_with_compose_do_not_change_preedit_or_reply_twice() {
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             factory,
         ),
     )
@@ -2142,7 +2189,13 @@ async fn test_paste_writes_ordered_text_using_bracketed_mode() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls_lock = calls.lock().unwrap();
     assert_eq!(calls_lock.writes[0].1, b"\x1b[200~one\ntwo\x1b[201~");
@@ -2163,7 +2216,13 @@ async fn test_paste_rejects_non_text_payload() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     assert!(
         String::from_utf8(writer)
             .unwrap()
@@ -2193,7 +2252,13 @@ async fn test_bracketed_paste_rejects_embedded_terminator_without_writing() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(output.contains("bracketed-paste terminator"));
     assert!(calls.lock().unwrap().writes.is_empty());
@@ -2214,7 +2279,13 @@ async fn test_clipboard_reject_is_an_explicit_protocol_event() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(output.contains("clipboard.rejected"));
     assert!(output.contains("\"requestId\":7"));
@@ -2238,7 +2309,13 @@ async fn serve_copy(selection: Option<&str>) -> String {
     let session_port_factory = Arc::new(move || {
         Arc::new(FakeSessionPort::new("copy".to_string(), calls.clone())) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     String::from_utf8(writer).unwrap()
 }
 
@@ -2286,7 +2363,13 @@ async fn serve_scroll(modes: Option<Modes>, requests: &str) -> (String, Vec<Stri
             port_calls.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let writes = calls
         .lock()
         .unwrap()
@@ -2417,7 +2500,7 @@ async fn a_scroll_does_not_draw_over_a_raster_the_host_has_not_consumed() {
     .await;
     assert_eq!(viewport.len(), 2, "{viewport:?}");
     assert_eq!(
-        output.matches(r#""kind":"iosurface-global""#).count(),
+        output.matches(IMAGE_TOKEN_KIND).count(),
         1,
         "a raster was drawn and presented again before the host consumed the previous one: {output}"
     );
@@ -2532,7 +2615,7 @@ async fn selection_release_completes_while_the_image_is_not_drawing() {
         serve(
             engine_factory,
             std::io::Cursor::new(input.as_bytes()),
-            &mut writer,
+            host_output::HostOutput(&mut writer),
             session_port_factory,
         )
         .await
@@ -2582,7 +2665,13 @@ async fn test_selection_release_emits_one_user_copy_event() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(
         output.contains("selection.copy"),
@@ -2624,7 +2713,13 @@ async fn test_selection_in_the_region_padding_selects_to_the_last_edge() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     let state = output
         .lines()
@@ -2676,7 +2771,13 @@ async fn test_blank_selection_release_reports_end_without_copy() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     let ends: Vec<serde_json::Value> = output
         .lines()
@@ -2727,7 +2828,13 @@ async fn a_release_during_the_presentation_of_the_previous_release_waits_for_it(
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     assert!(
         !output.contains("selection presentation is still pending"),
@@ -2765,7 +2872,13 @@ async fn test_a7_close_op_ends_the_session() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let close_replies: Vec<serde_json::Value> = String::from_utf8(writer)
         .unwrap()
@@ -2816,7 +2929,13 @@ async fn test_a8_closed_surface_closes_session() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     // Verifies that close was called
     let calls_lock = calls.lock().unwrap();
@@ -2859,7 +2978,13 @@ async fn test_input_not_fed_to_engine() {
         )) as Arc<dyn SessionPort>
     });
 
-    let result = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let result = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     assert!(result.is_ok());
 }
 
@@ -2884,10 +3009,15 @@ async fn test_stdin_eof_terminates_quickly() {
     // The service reads the font first when it starts. This check measures only the exit time after
     // EOF, so it reads the font first in the same order. The first CoreText call of a new process
     // can take more than 2 seconds (V5-7).
-    soksak_sidecar_vt_core::platform::darwin::frame::load_default_font()
-        .expect("the system fixed-pitch font");
+    soksak_sidecar_vt_core::frame::load_default_font().expect("the system fixed-pitch font");
     let start = std::time::Instant::now();
-    let result = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let result = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let elapsed = start.elapsed();
 
     assert!(result.is_ok());
@@ -2917,7 +3047,13 @@ async fn test_open_and_close_session() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -2942,7 +3078,13 @@ async fn test_repeated_image_open_resets_native_frame_without_closing_session() 
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls = calls.lock().unwrap();
     assert_eq!(
@@ -2976,7 +3118,7 @@ async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3049,7 +3191,7 @@ async fn an_image_configured_after_a_detach_presents_later_program_output() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3110,7 +3252,7 @@ async fn an_image_response_with_wrong_frame_identity_does_not_release_a_newer_pe
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3176,7 +3318,7 @@ async fn detaching_a_requested_image_before_configure_allows_headless_open_and_r
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3240,7 +3382,7 @@ async fn an_image_detach_replay_survives_reconnect_without_a_newer_owner() {
     });
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3278,7 +3420,7 @@ async fn an_image_detach_request_id_cannot_be_reused_with_another_tuple() {
     });
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3335,7 +3477,7 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3430,7 +3572,13 @@ async fn test_resize() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -3453,7 +3601,13 @@ async fn test_close_session() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -3485,7 +3639,7 @@ async fn test_a2_pushed_output_reaches_screen() {
 
     // Uses tokio::io::duplex for stdin and stdout
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -3602,7 +3756,7 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -3679,7 +3833,7 @@ async fn test_inline_image_delete_is_explicit_for_unowned_names() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(16 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve
@@ -3715,7 +3869,13 @@ async fn test_a5_screen_read_returns_current_screen() {
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
-    let result = serve(engine_factory, reader, &mut writer, factory).await;
+    let result = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await;
     assert!(result.is_ok());
 
     let output = String::from_utf8(writer).unwrap();
@@ -3757,7 +3917,13 @@ async fn test_a6_unknown_op_returns_error() {
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
-    let result = serve(engine_factory, reader, &mut writer, factory).await;
+    let result = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await;
     assert!(result.is_ok());
 
     let output = String::from_utf8(writer).unwrap();
@@ -3788,9 +3954,14 @@ async fn test_theme_rejects_unknown_mode_without_fallback() {
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .expect("theme contract");
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .expect("theme contract");
     let output = String::from_utf8(writer).expect("utf8 output");
     let outputs = output
         .lines()
@@ -3834,9 +4005,14 @@ async fn test_cursor_policy_rejects_invalid_values_without_fallback() {
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .expect("cursor policy contract");
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .expect("cursor policy contract");
     let outputs = String::from_utf8(writer)
         .expect("utf8 output")
         .lines()
@@ -3878,7 +4054,13 @@ async fn test_k1_keys_up_without_app_cursor() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls_lock = calls.lock().unwrap();
     assert_eq!(calls_lock.writes.len(), 1, "should have exactly one write");
@@ -3916,7 +4098,13 @@ async fn test_k2_keys_up_with_app_cursor() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls_lock = calls.lock().unwrap();
     assert_eq!(calls_lock.writes.len(), 1, "should have exactly one write");
@@ -3951,7 +4139,13 @@ async fn test_k3_char_key_encoding() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     {
         let calls_lock = calls.lock().unwrap();
@@ -3985,7 +4179,7 @@ async fn test_k3_char_key_encoding() {
     let _ = serve(
         engine_factory2,
         reader2,
-        &mut writer2,
+        host_output::HostOutput(&mut writer2),
         session_port_factory2,
     )
     .await;
@@ -4022,7 +4216,13 @@ async fn test_k4_unknown_key_returns_error() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls_lock = calls.lock().unwrap();
     assert_eq!(
@@ -4066,7 +4266,7 @@ async fn test_open_waits_for_host_raster_configuration() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4113,7 +4313,7 @@ async fn test_headless_open_creates_one_session_before_configuration() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut input, serve_input) = tokio::io::duplex(1 << 20);
-    let (serve_output, output) = tokio::io::duplex(1 << 20);
+    let (serve_output, output) = host_output::pair(1 << 20);
     let task = tokio::spawn(serve(engine_factory, serve_input, serve_output, factory));
     let mut lines = tokio::io::BufReader::new(output).lines();
     input
@@ -4151,7 +4351,7 @@ async fn test_legacy_op_field_is_rejected_without_fallback() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut input, serve_input) = tokio::io::duplex(1 << 20);
-    let (serve_output, output) = tokio::io::duplex(1 << 20);
+    let (serve_output, output) = host_output::pair(1 << 20);
     let task = tokio::spawn(serve(engine_factory, serve_input, serve_output, factory));
     let mut lines = tokio::io::BufReader::new(output).lines();
 
@@ -4179,6 +4379,7 @@ async fn test_legacy_op_field_is_rejected_without_fallback() {
 }
 
 /// Test I1: when open has an image field, sends an image envelope after the output
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn test_i1_image_envelope_on_output() {
     let calls = Arc::new(Mutex::new(Calls::default()));
@@ -4196,7 +4397,7 @@ async fn test_i1_image_envelope_on_output() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4266,6 +4467,161 @@ async fn test_i1_image_envelope_on_output() {
     task.await.unwrap().unwrap();
 }
 
+/// On Linux the image envelope travels with the descriptor of a sealed memfd as `SCM_RIGHTS` data of its own line on the
+/// Unix socket of the connection, and no other line carries a descriptor (core
+/// docs/spec/native-surfaces.md#image-frames-on-linux). The memfd holds exactly width x 4 x height bytes and cannot
+/// shrink or grow.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_image_envelope_carries_a_sealed_memfd_of_the_frame_on_its_own_line() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let calls = Arc::new(Mutex::new(Calls::default()));
+    let session = "test-session-memfd".to_string();
+    let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
+    let port = Arc::new(FakeSessionPort::new(session.clone(), calls.clone()));
+    let port_for_factory = port.clone();
+    let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
+
+    let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
+    let (serve_side, host) = std::os::unix::net::UnixStream::pair().expect("create a socket pair");
+    serve_side
+        .set_nonblocking(true)
+        .expect("make the socket of the sidecar nonblocking");
+    let (_, serve_out) = tokio::net::UnixStream::from_std(serve_side)
+        .expect("register the socket of the sidecar")
+        .into_split();
+    let events = events_test::TestEvents::new();
+    let log = events.handle();
+    let task = tokio::spawn(serve_with_events(
+        engine_factory,
+        serve_in,
+        soksak_sidecar_vt_core::protocol::SocketOutput(serve_out),
+        factory,
+        log,
+    ));
+
+    // The host reads each message of the socket with recvmsg, as a host of Linux reads the lines of a sidecar.
+    let host_reader = tokio::task::spawn_blocking(move || {
+        host.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("bound the reads of the host");
+        let mut text = Vec::new();
+        let mut descriptors = Vec::new();
+        loop {
+            let mut buffer = vec![0u8; 1 << 16];
+            let mut space = nix::cmsg_space!([std::os::fd::RawFd; 4]);
+            let (bytes, received) = {
+                let mut slices = [std::io::IoSliceMut::new(&mut buffer)];
+                let message = nix::sys::socket::recvmsg::<()>(
+                    host.as_raw_fd(),
+                    &mut slices,
+                    Some(&mut space),
+                    nix::sys::socket::MsgFlags::MSG_CMSG_CLOEXEC,
+                )
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "read a message of the sidecar after {:?}: {error}",
+                        String::from_utf8_lossy(&text)
+                    )
+                });
+                let mut received = Vec::new();
+                for control in message.cmsgs() {
+                    if let nix::sys::socket::ControlMessageOwned::ScmRights(fds) = control {
+                        received.extend(
+                            fds.into_iter()
+                                .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) }),
+                        );
+                    }
+                }
+                (message.bytes, received)
+            };
+            assert!(
+                bytes > 0,
+                "the sidecar closed its output before the image envelope"
+            );
+            text.extend_from_slice(&buffer[..bytes]);
+            // A read of a Unix stream socket ends with the bytes of the message that carried descriptors, and may
+            // begin with the bytes of earlier messages; the descriptors belong to the line of the last byte read.
+            if !received.is_empty() {
+                descriptors.push((text.len() - 1, received));
+            }
+            // Only the lines that their newline ended are complete.
+            let lines = String::from_utf8_lossy(&text).to_string();
+            let complete = &lines[..lines.rfind('\n').map_or(0, |end| end + 1)];
+            if let Some(image) = complete.lines().find(|line| line.contains(r#""token":"#)) {
+                let start = lines.find(image).expect("the image line is in the text");
+                return (lines.clone(), image.to_string(), start, descriptors, host);
+            }
+        }
+    });
+
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
+{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+"#).await.unwrap();
+    port.push_event(DaemonEvent::Output {
+        session_id: session.clone(),
+        data: b"hi\r\n".to_vec(),
+    });
+
+    // The host keeps its end of the socket open until the sidecar ends, so no write of the sidecar fails.
+    let (text, image_line, image_start, mut descriptors, _host) =
+        host_reader.await.expect("the host reader ended");
+    let image: serde_json::Value =
+        serde_json::from_str(&image_line).expect("parse the image envelope");
+    let image = &image["body"]["image"];
+    assert_eq!(
+        image["token"],
+        serde_json::json!({"kind": "memfd"}),
+        "{text}"
+    );
+    assert_eq!(image["format"], "bgra8", "{text}");
+    assert_eq!(
+        descriptors.len(),
+        1,
+        "one message carries a descriptor, the one of the image envelope: {text}"
+    );
+    let (last_byte, mut received) = descriptors.remove(0);
+    assert!(
+        (image_start..=image_start + image_line.len()).contains(&last_byte),
+        "the descriptor comes with bytes of the line of the image envelope: {text}"
+    );
+    assert_eq!(
+        received.len(),
+        1,
+        "one descriptor comes with the image envelope"
+    );
+    let memfd = received.remove(0);
+
+    let width = image["width"]
+        .as_u64()
+        .expect("the envelope names its width");
+    let height = image["height"]
+        .as_u64()
+        .expect("the envelope names its height");
+    let size = nix::sys::stat::fstat(memfd.as_raw_fd())
+        .expect("read the size of the memfd")
+        .st_size as u64;
+    assert_eq!(
+        size,
+        width * 4 * height,
+        "the memfd holds width x 4 x height bytes"
+    );
+    let seals = unsafe { libc::fcntl(memfd.as_raw_fd(), libc::F_GET_SEALS) };
+    assert!(
+        seals >= 0,
+        "read the seals of the memfd: {}",
+        std::io::Error::last_os_error()
+    );
+    assert_eq!(
+        seals & (libc::F_SEAL_SHRINK | libc::F_SEAL_GROW),
+        libc::F_SEAL_SHRINK | libc::F_SEAL_GROW,
+        "the memfd can neither shrink nor grow"
+    );
+
+    drop(to_serve);
+    task.await.unwrap().unwrap();
+}
+
 /// Test I2: no second image envelope exists until the host answers, including a stale response
 #[tokio::test]
 async fn test_i2_no_image_envelope_until_consumed() {
@@ -4284,7 +4640,7 @@ async fn test_i2_no_image_envelope_until_consumed() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4412,7 +4768,7 @@ async fn test_i3_image_response_no_error() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4519,7 +4875,13 @@ async fn test_open_with_image_is_a_request() {
         )) as Arc<dyn SessionPort>
     });
 
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
 
     let calls_lock = calls.lock().unwrap();
     assert_eq!(
@@ -4545,6 +4907,7 @@ async fn test_open_with_image_is_a_request() {
     );
 }
 
+#[cfg(target_os = "macos")]
 fn base64_decode_test(s: &str) -> Result<Vec<u8>, String> {
     use soksak_sidecar_vt_core::protocol::base64_decode;
     base64_decode(s)
@@ -4568,7 +4931,7 @@ async fn test_configure_with_invalid_width_type() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4620,7 +4983,7 @@ async fn test_input_without_bytes_or_keys_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4686,7 +5049,7 @@ async fn test_legacy_input_bytes_field_is_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4752,7 +5115,7 @@ async fn test_legacy_input_keys_field_is_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4818,7 +5181,7 @@ async fn test_replacement_raster_with_missing_height_is_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4886,7 +5249,7 @@ async fn test_cell_dimensions_from_metrics() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -4978,7 +5341,7 @@ async fn test_cell_dimensions_from_metrics() {
     let factory2 = Arc::new(move || port_for_factory2.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve2, serve_in2) = tokio::io::duplex(1 << 20);
-    let (serve_out2, from_serve2) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out2, from_serve2) = host_output::pair(16 * 1024 * 1024);
 
     let task2 = tokio::spawn(serve(engine_factory2, serve_in2, serve_out2, factory2));
     let mut lines2 = tokio::io::BufReader::new(from_serve2).lines();
@@ -5044,7 +5407,7 @@ async fn test_zero_sized_configuration_is_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5123,7 +5486,7 @@ async fn test_replacement_raster_with_zero_size_is_rejected() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5208,7 +5571,7 @@ fn open_surface(
     let port = Arc::new(FakeSessionPort::new(session_id.to_string(), calls.clone()));
     let factory = Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     (
         calls,
@@ -5362,7 +5725,7 @@ async fn test_sub_cell_replacement_holds_the_grid() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5625,7 +5988,7 @@ async fn test_panicking_surface_reports_error() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5786,7 +6149,7 @@ async fn test_replacement_raster_waits_for_prior_transfer() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5868,7 +6231,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -5974,7 +6337,7 @@ async fn test_image_error_response_reenables_drawing() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -6052,7 +6415,7 @@ async fn test_replacement_raster_state_has_cell_dimensions() {
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
 
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
 
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
@@ -6123,24 +6486,39 @@ async fn test_replacement_raster_state_has_cell_dimensions() {
     task.await.unwrap().unwrap();
 }
 
+/// Two installed families: the system fonts of macOS, and on Linux the families of the packages that CI installs
+/// (fonts-dejavu-core, fonts-freefont-ttf).
+#[cfg(target_os = "macos")]
+const FONT_FAMILIES: [&str; 2] = ["Menlo", "Courier"];
+#[cfg(target_os = "linux")]
+const FONT_FAMILIES: [&str; 2] = ["DejaVu Sans Mono", "FreeMono"];
+
 #[tokio::test]
 async fn test_font_applies_the_first_installed_family_of_a_list() {
-    let input = r#"
-{"surface":"s1","body":{"operation":"font","family":"No Such Terminal Font Family;Menlo","size":13}}
-{"surface":"s1","body":{"operation":"font","family":"Courier","size":13}}
-{"surface":"s1","body":{"operation":"font","family":"No Such Terminal Font Family","size":13}}
-{"surface":"s1","body":{"operation":"font","family":" ; ","size":13}}
-"#;
-    let reader = std::io::Cursor::new(input.as_bytes());
+    let [first, second] = FONT_FAMILIES;
+    let input = format!(
+        r#"
+{{"surface":"s1","body":{{"operation":"font","family":"No Such Terminal Font Family;{first}","size":13}}}}
+{{"surface":"s1","body":{{"operation":"font","family":"{second}","size":13}}}}
+{{"surface":"s1","body":{{"operation":"font","family":"No Such Terminal Font Family","size":13}}}}
+{{"surface":"s1","body":{{"operation":"font","family":" ; ","size":13}}}}
+"#
+    );
+    let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::FakeSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .expect("font contract");
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .expect("font contract");
     let outputs = String::from_utf8(writer)
         .expect("utf8 output")
         .lines()
@@ -6152,7 +6530,7 @@ async fn test_font_applies_the_first_installed_family_of_a_list() {
         .map(|value| value["body"]["family"].as_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert_eq!(applied.len(), 3);
-    assert_eq!(applied[..2], ["Menlo".to_string(), "Courier".to_string()]);
+    assert_eq!(applied[..2], [first.to_string(), second.to_string()]);
     let system = outputs
         .iter()
         .filter(|value| value["body"]["event"] == "font")
@@ -6218,7 +6596,7 @@ async fn test_font_size_sets_the_cell_size() {
     ));
     let factory = Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6329,7 +6707,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6342,7 +6720,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
             .expect("timeout waiting for the first presentation")
             .unwrap()
             .unwrap();
-        if line.contains(r#""kind":"iosurface-global""#) {
+        if line.contains(IMAGE_TOKEN_KIND) {
             break;
         }
     }
@@ -6372,7 +6750,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
                 .expect("timeout waiting for a screen read")
                 .unwrap()
                 .unwrap();
-            if line.contains(r#""kind":"iosurface-global""#) {
+            if line.contains(IMAGE_TOKEN_KIND) {
                 presentations_before += 1;
             }
             if line.contains(r#""event":"screen""#) {
@@ -6406,7 +6784,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
         {
             continue;
         }
-        if line.contains(r#""kind":"iosurface-global""#) {
+        if line.contains(IMAGE_TOKEN_KIND) {
             presentations += 1;
         }
         if line.contains(r#""event":"screen""#) {
@@ -6442,7 +6820,7 @@ async fn the_page_screen_event_carries_only_text_width_links_and_set_attributes(
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6509,7 +6887,7 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1024 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6777,7 +7155,7 @@ async fn an_inline_image_event_follows_the_presentation_that_draws_the_image() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6859,7 +7237,7 @@ async fn an_undecodable_inline_image_is_rejected_and_the_frame_still_draws() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -6960,7 +7338,13 @@ async fn test_selection_points_go_to_the_nearest_cell_edge() {
             calls_for_factory.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     assert_eq!(
         *cells.lock().unwrap(),
         vec![(0, 0), (3, 0), (4, 0)],
@@ -7022,7 +7406,7 @@ async fn a_mouse_result_waits_for_the_write_of_the_earlier_input() {
         })) as Box<dyn Engine>
     });
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve_with_events(
         engine_factory,
         serve_in,
@@ -7147,6 +7531,7 @@ async fn a_mouse_point_past_the_region_is_accepted_and_a_failure_keeps_its_input
     );
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {
     // Finds a global IOSurface by its ID, as the host finds a transfer image.
@@ -7162,6 +7547,7 @@ unsafe extern "C" {
     ) -> *const std::ffi::c_void;
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(object: *const std::ffi::c_void);
@@ -7177,6 +7563,7 @@ unsafe extern "C" {
 /// that it does not extend the lifetime. The state of the transfer image that a check marked.
 /// IOSurface ids are global and reused, so a surface that a lookup finds by the id of a released
 /// image can be another surface; the mark tells them apart.
+#[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq)]
 enum TransferImage {
     /// The id names the marked image.
@@ -7188,15 +7575,18 @@ enum TransferImage {
 }
 
 /// The key of the value by which a check marks the transfer image it watches.
+#[cfg(target_os = "macos")]
 const TRANSFER_MARK: &std::ffi::CStr = c"soksak.test.transfer";
 
 /// A CFString of text. The caller releases it.
+#[cfg(target_os = "macos")]
 fn cf_string(text: &std::ffi::CStr) -> *const std::ffi::c_void {
     // kCFStringEncodingUTF8.
     unsafe { CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), 0x0800_0100) }
 }
 
 /// Marks the transfer image id with mark. The value does not keep the surface alive.
+#[cfg(target_os = "macos")]
 fn mark_transfer_image(id: u32, mark: &std::ffi::CStr) {
     let surface = unsafe { IOSurfaceLookup(id) };
     assert!(
@@ -7213,6 +7603,7 @@ fn mark_transfer_image(id: u32, mark: &std::ffi::CStr) {
 }
 
 /// The state of the transfer image id that mark_transfer_image marked with mark.
+#[cfg(target_os = "macos")]
 fn transfer_image(id: u32, mark: &std::ffi::CStr) -> TransferImage {
     let surface = unsafe { IOSurfaceLookup(id) };
     if surface.is_null() {
@@ -7245,6 +7636,7 @@ enum LettingGo {
 }
 
 /// The action that releases a remaining transfer image.
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug)]
 enum Release {
     Answer,
@@ -7275,6 +7667,7 @@ async fn wait_for_reply<R: tokio::io::AsyncBufRead + Unpin>(
 /// image state without answering. That transfer image must remain until the host answers it or the
 /// connection that carried it ends. The close answer that follows the answer shows that the input
 /// loop has processed it.
+#[cfg(target_os = "macos")]
 async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, release: Release) {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port = Arc::new(FakeSessionPort::new("transfer".into(), calls.clone()));
@@ -7282,7 +7675,7 @@ async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, rele
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = if persistent {
         let owner = PersistentOwner {
             close: Arc::new(|| Ok(())),
@@ -7367,6 +7760,7 @@ async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, rele
 /// The transfer image of a closed surface also remains until the host answers that presentation.
 /// When the answer arrives, the image is released, and the answer does not create the surface
 /// again.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_closed_surface_keeps_its_unanswered_transfer_image_until_the_host_answers() {
     check_unanswered_transfer(false, LettingGo::Close, Release::Answer).await;
@@ -7374,6 +7768,7 @@ async fn a_closed_surface_keeps_its_unanswered_transfer_image_until_the_host_ans
 
 /// When the connection ends without an answer, no further answer can arrive, so the transfer image
 /// of the closed surface is released.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_closed_surface_releases_its_unanswered_transfer_image_when_the_connection_ends() {
     check_unanswered_transfer(false, LettingGo::Close, Release::ConnectionEnd).await;
@@ -7381,11 +7776,13 @@ async fn a_closed_surface_releases_its_unanswered_transfer_image_when_the_connec
 
 /// reconnect discards the native image state, but a transfer image that waits for an answer remains
 /// until the answer arrives.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_reconnected_surface_keeps_its_unanswered_transfer_image_until_the_host_answers() {
     check_unanswered_transfer(false, LettingGo::Reconnect, Release::Answer).await;
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_reconnected_surface_releases_its_unanswered_transfer_image_when_the_connection_ends() {
     check_unanswered_transfer(false, LettingGo::Reconnect, Release::ConnectionEnd).await;
@@ -7393,17 +7790,20 @@ async fn a_reconnected_surface_releases_its_unanswered_transfer_image_when_the_c
 
 /// The close of a persistent connection closes the surface through the registry. Its transfer image
 /// follows the same rule.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_persistent_closed_surface_keeps_its_unanswered_transfer_image_until_the_host_answers() {
     check_unanswered_transfer(true, LettingGo::Close, Release::Answer).await;
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_persistent_closed_surface_releases_its_unanswered_transfer_image_when_the_connection_ends()
  {
     check_unanswered_transfer(true, LettingGo::Close, Release::ConnectionEnd).await;
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_answer() {
     let calls = Arc::new(Mutex::new(Calls::default()));
@@ -7415,7 +7815,7 @@ async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     let mark = std::ffi::CString::new(format!("{} detached transfer", std::process::id())).unwrap();
@@ -7525,7 +7925,7 @@ async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     };
 
     let (mut first_in, first_serve_in) = tokio::io::duplex(1 << 20);
-    let (first_serve_out, first_from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (first_serve_out, first_from_serve) = host_output::pair(16 * 1024 * 1024);
     let first_task = tokio::spawn(serve_with_registry(
         engine_factory.clone(),
         first_serve_in,
@@ -7545,7 +7945,7 @@ async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     wait_for_cids_reply(&mut first_lines, "attached").await;
 
     let (mut second_in, second_serve_in) = tokio::io::duplex(1 << 20);
-    let (second_serve_out, second_from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (second_serve_out, second_from_serve) = host_output::pair(16 * 1024 * 1024);
     let second_task = tokio::spawn(serve_with_registry(
         engine_factory,
         second_serve_in,
@@ -7631,7 +8031,7 @@ async fn a_malformed_detach_with_a_readable_request_answers_its_request() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -7664,6 +8064,7 @@ async fn a_malformed_detach_with_a_readable_request_answers_its_request() {
 /// name and sequence. The host answer carries the generation and the raster. The answer of the new
 /// raster releases the drawing wait of that surface and does not release the remaining transfer
 /// image. The remaining image is released by the answer of its own raster.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_same_sequence() {
     let calls = Arc::new(Mutex::new(Calls::default()));
@@ -7672,7 +8073,7 @@ async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     let mark = std::ffi::CString::new(format!("{} retained raster", std::process::id())).unwrap();
@@ -7930,7 +8331,7 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let trace_dir = tempfile::tempdir().expect("trace folder");
     let events = events_test::TestEvents::with_trace_dir(trace_dir.path());
     let task = tokio::spawn(serve_with_events(
@@ -8022,7 +8423,7 @@ async fn a_screen_read_names_the_answered_frame_that_shows_the_screen() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -8059,7 +8460,7 @@ async fn a_screen_read_names_the_next_frame_while_a_change_waits_for_the_answer(
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -8108,7 +8509,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
@@ -8203,7 +8604,13 @@ async fn an_envelope_with_invalid_cids_is_answered_on_its_surface() {
             factory_calls.clone(),
         )) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     let output = String::from_utf8(writer).unwrap();
     let reply: serde_json::Value = serde_json::from_str(output.lines().next().unwrap_or(""))
         .unwrap_or_else(|error| panic!("no reply line: {error}: {output}"));
@@ -8233,7 +8640,13 @@ async fn serve_requests(requests: &str) -> String {
     let session_port_factory = Arc::new(move || {
         Arc::new(FakeSessionPort::new("drawing".to_string(), calls.clone())) as Arc<dyn SessionPort>
     });
-    let _ = serve(engine_factory, reader, &mut writer, session_port_factory).await;
+    let _ = serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        session_port_factory,
+    )
+    .await;
     String::from_utf8(writer).unwrap()
 }
 
@@ -8248,7 +8661,7 @@ async fn a_region_that_is_not_drawing_gets_no_raster_and_no_screen() {
     ))
     .await;
     assert_eq!(
-        output.matches(r#""kind":"iosurface-global""#).count(),
+        output.matches(IMAGE_TOKEN_KIND).count(),
         0,
         "a raster was sent for a region that is not drawing: {output}"
     );
@@ -8272,7 +8685,7 @@ async fn a_region_that_draws_again_gets_one_raster_and_no_screen() {
     ))
     .await;
     assert_eq!(
-        output.matches(r#""kind":"iosurface-global""#).count(),
+        output.matches(IMAGE_TOKEN_KIND).count(),
         1,
         "a region that draws again did not get exactly one raster: {output}"
     );
@@ -8297,7 +8710,7 @@ async fn a_drawing_message_of_an_earlier_generation_is_answered_with_stale_gener
     ))
     .await;
     assert_eq!(
-        output.matches(r#""kind":"iosurface-global""#).count(),
+        output.matches(IMAGE_TOKEN_KIND).count(),
         2,
         "a drawing state of generation 1 stopped the region of generation 2: {output}"
     );
@@ -8329,7 +8742,7 @@ async fn a_configuration_that_is_not_newer_is_answered_unless_it_repeats_the_cur
     ))
     .await;
     assert_eq!(
-        output.matches(r#""kind":"iosurface-global""#).count(),
+        output.matches(IMAGE_TOKEN_KIND).count(),
         1,
         "a configuration that is not newer drew a raster: {output}"
     );
@@ -8391,9 +8804,14 @@ async fn a_frame_sends_its_view_when_the_cursor_or_the_scrollback_changes() {
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .unwrap();
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .unwrap();
     let output = String::from_utf8(writer).unwrap();
     let lines: Vec<serde_json::Value> = output
         .lines()
@@ -8456,9 +8874,14 @@ async fn a_frame_sends_no_screen_message_and_a_screen_read_answers_the_full_scre
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .unwrap();
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .unwrap();
     let output = String::from_utf8(writer).unwrap();
     let lines: Vec<serde_json::Value> = output
         .lines()
@@ -8518,7 +8941,7 @@ async fn a_reconnect_reports_the_input_that_the_session_holds() {
         let port_for_factory = port.clone();
         let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
         let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-        let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+        let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
         let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
         let mut lines = tokio::io::BufReader::new(from_serve).lines();
         to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -8570,7 +8993,7 @@ async fn an_open_without_image_after_a_reconnect_is_accepted() {
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
@@ -8658,9 +9081,14 @@ async fn a_frame_sends_its_view_when_a_theme_changes_the_default_background() {
     let mut writer = Vec::new();
     let engine_factory =
         Arc::new(|| Box::new(MockEngine::new().with_default_background()) as Box<dyn Engine>);
-    serve(engine_factory, reader, &mut writer, factory)
-        .await
-        .unwrap();
+    serve(
+        engine_factory,
+        reader,
+        host_output::HostOutput(&mut writer),
+        factory,
+    )
+    .await
+    .unwrap();
     let output = String::from_utf8(writer).unwrap();
     let views = view_events(&output);
     let sequences: Vec<&serde_json::Value> = views
@@ -8695,7 +9123,7 @@ async fn a_frame_sends_its_view_when_osc_11_changes_the_default_background() {
     let engine_factory =
         Arc::new(|| Box::new(MockEngine::new().with_default_background()) as Box<dyn Engine>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let task = tokio::spawn(serve(
         engine_factory,
         serve_in,
@@ -8800,7 +9228,7 @@ fn start_messaging_service_with(
     tokio::task::JoinHandle<std::io::Result<()>>,
 ) {
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     // Each surface task takes the events of its own session port, so each surface gets a new port.
     let factory = Arc::new(|| {
@@ -9562,7 +9990,7 @@ async fn removing_the_registered_folder_sends_registration_closed_with_folder_re
 #[tokio::test]
 async fn a_persistent_surface_task_that_panics_is_reported_as_an_error_event() {
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+    let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
     let mut to_serve = to_serve;
     let engine_factory = Arc::new(|| Box::new(MockEngine::new()) as Box<dyn Engine>);
     let port: Arc<dyn SessionPort> =
@@ -9614,6 +10042,7 @@ async fn a_persistent_surface_task_that_panics_is_reported_as_an_error_event() {
 }
 
 /// Opens a real PTY session of `/bin/sh` in `/tmp` on the surface `s1` and returns the folder of the session.
+#[cfg(target_os = "macos")]
 async fn open_shell_session(to_serve: &mut tokio::io::DuplexStream) -> String {
     for line in [
         r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","directory":"/tmp","image":"view"}}"#,
@@ -9632,6 +10061,7 @@ async fn open_shell_session(to_serve: &mut tokio::io::DuplexStream) -> String {
 }
 
 /// Types `text` into the session of the surface `s1`.
+#[cfg(target_os = "macos")]
 async fn type_into_session(to_serve: &mut tokio::io::DuplexStream, text: &str) {
     let input = serde_json::json!({"surface": "s1", "body": {"operation": "input", "actions": [{"type": "insert", "text": text, "replacementRange": null, "attributed": false}], "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}});
     to_serve
@@ -9640,11 +10070,13 @@ async fn type_into_session(to_serve: &mut tokio::io::DuplexStream, text: &str) {
         .expect("the input line was not written");
 }
 
+#[cfg(target_os = "macos")]
 fn is_processes(value: &serde_json::Value) -> bool {
     value["surface"] == "s1" && value["body"]["event"] == "processes"
 }
 
 /// The job of `/bin/sleep` in the background member of a `processes` event, if it has one.
+#[cfg(target_os = "macos")]
 fn sleep_job(value: &serde_json::Value) -> Option<serde_json::Value> {
     value["body"]["background"]
         .as_array()?
@@ -9654,8 +10086,10 @@ fn sleep_job(value: &serde_json::Value) -> Option<serde_json::Value> {
 }
 
 /// Ends a process that a test started in a session when the test ends, also when it fails.
+#[cfg(target_os = "macos")]
 struct EndsProcess(i32);
 
+#[cfg(target_os = "macos")]
 impl Drop for EndsProcess {
     fn drop(&mut self) {
         unsafe { libc::kill(self.0, libc::SIGKILL) };
@@ -9668,6 +10102,9 @@ impl Drop for EndsProcess {
 /// with `&` is a background job with its group, pid, executable, arguments, folder, start time and state; `less` takes the
 /// terminal and its output names it, while the job stays in the background; `q` returns the terminal to the shell. Every
 /// wait ends on an output line of the sidecar.
+// The list follows the `exec` of a job without output through the watch of macOS; Linux reports no `exec` of another
+// process to the service (docs/spec/vt-core.md#linux-platform).
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_background() {
     let file = tempfile::NamedTempFile::new().expect("a file for less");
@@ -9759,6 +10196,8 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
 /// parents, so the list follows a stop, a continue and the end of a job that no output reports. The test sends the
 /// signals to the job itself; `/bin/sh` reports a change of a job only before its next prompt, so the session writes no
 /// output for them. Every wait ends on an output line of the sidecar.
+// Linux reports no stop of another process to the service (docs/spec/vt-core.md#linux-platform).
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_output() {
     let (mut to_serve, mut lines, _task) = start_messaging_service();
@@ -9811,8 +10250,10 @@ async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_outpu
 }
 
 /// Ends the process whose pid a shell of a test wrote to a file, when the test ends, also when it fails.
+#[cfg(target_os = "macos")]
 struct EndsProcessOf(std::path::PathBuf);
 
+#[cfg(target_os = "macos")]
 impl Drop for EndsProcessOf {
     fn drop(&mut self) {
         if let Ok(pid) = std::fs::read_to_string(&self.0)
@@ -9828,6 +10269,8 @@ impl Drop for EndsProcessOf {
 /// check of the user, so the list names the job with its group, pid and state, and the refused read of the process is
 /// the error of its entry, not of the list. A read during the `exec` of the job fails with another error, so the test
 /// waits for the refusal by the check of the user (`EPERM`).
+// `top -l` and a setuid `top` are macOS programs.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_process_list_names_a_setuid_job_whose_process_refuses_its_read() {
     let folder = tempfile::tempdir().expect("a folder for the pid of the job");

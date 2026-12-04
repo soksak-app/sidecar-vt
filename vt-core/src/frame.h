@@ -1,11 +1,14 @@
 #ifndef SOKSAK_FRAME_H
 #define SOKSAK_FRAME_H
 
+// The native frame interface. platform/darwin/frame.m implements it with CoreText and IOSurface, and
+// platform/linux/frame.c with pango, cairo and a sealed memfd; vt-core/src/frame.rs calls it.
+
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 
-// 터미널 글꼴. 설치된 글꼴 이름이나 시스템 고정폭 글꼴로 만든다.
+// The terminal font, made from an installed family name or from the system fixed-pitch font.
 struct FrameFont;
 typedef struct FrameFont FrameFont;
 
@@ -15,7 +18,7 @@ typedef struct {
     uint32_t cell_width;
     uint32_t cell_height;
     double font_size;
-    const FrameFont *font; // 셀 메트릭을 계산하고 글자를 그리는 글꼴
+    const FrameFont *font; // the font that measures the cells and draws the characters
     double ascent;
     double descent;
     double leading;
@@ -44,11 +47,11 @@ typedef struct {
     uint32_t cell_count;
     uint8_t cursor_visible;
     uint8_t cursor_blink_visible;
-    uint8_t cursor_shape; // 0 블록, 1 밑줄, 2 빔, 3 빈 블록, 4 숨김
+    uint8_t cursor_shape; // 0 block, 1 underline, 2 beam, 3 hollow block, 4 hidden
     uint8_t default_foreground[3];
     uint8_t default_background[3];
     uint8_t default_cursor[3];
-    uint32_t cursor_width; // 커서 위치 글자가 차지하는 칸 수. 넓은 글자는 2 다.
+    uint32_t cursor_width; // the columns of the character at the cursor: 2 for a wide character
 } Screen;
 
 typedef struct {
@@ -101,12 +104,11 @@ typedef struct {
     uint8_t visible;
 } InlineImageRaster;
 
-// 불투명 Frame 타입. 구현 파일에서 정의한다
+// The opaque frame, which the implementation of each platform defines.
 struct Frame;
 typedef struct Frame Frame;
 
-// 주어진 pixel 크기로 frame 을 만든다
-// 실패하면 NULL 을 반환한다
+// Creates a frame of the given pixel size. Returns NULL on failure.
 Frame* frame_new(uint32_t width_px, uint32_t height_px);
 
 // Creates a frame of the given pixel size that keeps a strip per screen row and redraws only the strips of changed rows.
@@ -118,40 +120,45 @@ Frame* frame_new_strip(uint32_t width_px, uint32_t height_px);
 uint32_t frame_strips_drawn(Frame *frame);
 #endif
 
-// IOSurface ID (u32) 를 가져온다
+#ifdef __APPLE__
+// The global identifier of the IOSurface that the last draw drew into.
 uint32_t frame_id(Frame *frame);
 
-// 16바이트 nonce 를 가져온다
-// buf 는 최소 16바이트여야 한다
+// Copies the 16-byte nonce of that IOSurface into buf, which holds at least 16 bytes.
 void frame_nonce(Frame *frame, uint8_t *buf);
+#endif
 
-// 화면을 frame 의 IOSurface 에 그린다
-// Returns 0 on success, -1 on failure
+#ifdef __linux__
+// The descriptor of the sealed memfd that the frame draws into (core docs/spec/native-surfaces.md#image-frames-on-linux).
+// The frame owns it; a caller that sends it sends a duplicate.
+int frame_descriptor(Frame *frame);
+#endif
+
+// Draws the screen into the frame. Returns 0 on success, -1 on failure, and -3 when a strip frame is asked for render
+// metadata.
 int frame_draw(Frame *frame, Screen *screen, Metrics *metrics);
 int frame_draw_with_inline_images(Frame *frame, Screen *screen, Metrics *metrics,
                                   InlineImageRaster *images, uint32_t image_count,
                                   RenderOutput *render_output);
-// Returns 1 when ImageIO decodes the data of an inline image, and 0 otherwise.
+// Returns 1 when the image decoder of the platform decodes the data of an inline image, and 0 otherwise.
 int frame_inline_image_drawn_height(const uint8_t *data, size_t length, uint32_t width, uint32_t height,
                                     uint8_t preserve_aspect_ratio, uint32_t *drawn_height);
 
-// frame 을 해제하고 IOSurface 를 release 한다
+// Releases the frame and its surfaces.
 void frame_drop(Frame *frame);
 
-// 사용자의 시스템 고정폭 글꼴을 만든다. 만들지 못하면 NULL 을 반환한다.
+// Creates the system fixed-pitch font of the user. Returns NULL when it cannot be created.
 FrameFont *frame_font_system_monospace(void);
-// 설치된 글꼴 가운데 family 이름이 정확히 같은 글꼴을 만든다. 없으면 NULL 을 반환한다.
+// Creates the installed font whose family name equals family. Returns NULL when there is none.
 FrameFont *frame_font_named(const char *family);
 void frame_font_drop(FrameFont *font);
-// 글꼴의 family 이름을 malloc 한 UTF-8 문자열로 반환한다. 호출자가 free 한다.
+// Returns the family name of the font as a UTF-8 string from malloc, which the caller frees.
 char *frame_font_family(const FrameFont *font);
 
-// font 의 font_size(pt) 와 scale 로 셀 메트릭을 계산한다. 셀 폭은 'M' 의 advance 다.
+// Measures the cells of the font at font_size points and the scale. The cell width is the advance of 'M'.
 Metrics frame_metrics(const FrameFont *font, double font_size, double scale);
 
-// (x, y) 의 pixel 을 읽어 BGRA 값을 반환한다
-// out 은 최소 4바이트여야 한다
-// Returns 0 on success, -1 on failure
+// Reads the BGRA value of the pixel at (x, y) into out, which holds at least 4 bytes. Returns 0 on success, -1 on failure.
 int frame_pixel(Frame *frame, uint32_t x, uint32_t y, uint8_t *out);
 
 #endif // SOKSAK_FRAME_H

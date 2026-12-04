@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 /// The limit of a wait for a service to end. A success is judged by the process status and the folders, not by this time.
 const STALL: Duration = Duration::from_secs(60);
+#[cfg(target_os = "macos")]
 const DISPLAY_NAME_TIMEOUT: Duration = Duration::from_secs(5);
 const DISPLAY_NAME: &str = env!("SOKSAK_SIDECAR_DISPLAY_NAME");
 
@@ -164,6 +165,7 @@ fn start_with_logs_and_display_name(
 }
 
 /// Returns the LaunchServices label of `pid`, or None while LaunchServices has no entry for it.
+#[cfg(target_os = "macos")]
 fn launch_services_display_name(pid: u32) -> Result<Option<String>, String> {
     let output = Command::new("/usr/bin/lsappinfo")
         .arg("list")
@@ -199,6 +201,7 @@ fn launch_services_display_name(pid: u32) -> Result<Option<String>, String> {
 
 /// Waits for LaunchServices to report the requested sidecar label. LaunchServices exposes no check-in notification to this
 /// process, so the check queries its process list until the bounded deadline and judges the exact pid entry.
+#[cfg(target_os = "macos")]
 fn wait_for_display_name(service: &mut Service, requested: &str) -> Result<String, String> {
     let deadline = Instant::now() + DISPLAY_NAME_TIMEOUT;
     loop {
@@ -230,6 +233,8 @@ fn wait_for_display_name(service: &mut Service, requested: &str) -> Result<Strin
     }
 }
 
+// LaunchServices is the display identity of macOS; core defines none for Linux.
+#[cfg(target_os = "macos")]
 #[test]
 fn persistent_service_uses_its_declared_launch_services_display_name() {
     let root = service_dir();
@@ -239,6 +244,7 @@ fn persistent_service_uses_its_declared_launch_services_display_name() {
     assert_eq!(name, DISPLAY_NAME);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn persistent_service_ignores_host_display_name_environment() {
     let root = service_dir();

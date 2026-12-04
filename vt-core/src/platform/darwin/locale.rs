@@ -48,18 +48,22 @@ fn text(value: CFTypeRef) -> Option<String> {
     Some(value.to_string_lossy().into_owned())
 }
 
+/// The value of `LC_CTYPE` that selects the UTF-8 character type without a region: the C library of
+/// macOS defines the locale `UTF-8`.
+pub const UTF8_CTYPE: &str = "UTF-8";
+
 /// Language code (`ko`) and region code (`KR`) of the current macOS locale. A code that the locale
-/// does not have is `None`.
-pub fn codes() -> (Option<String>, Option<String>) {
+/// does not have is `None`. The read does not fail.
+pub fn codes() -> Result<(Option<String>, Option<String>), String> {
     unsafe {
         let locale = CFLocaleCopyCurrent();
         if locale.is_null() {
-            return (None, None);
+            return Ok((None, None));
         }
         let language = text(CFLocaleGetValue(locale, kCFLocaleLanguageCode));
         let region = text(CFLocaleGetValue(locale, kCFLocaleCountryCode));
         CFRelease(locale);
-        (language, region)
+        Ok((language, region))
     }
 }
 

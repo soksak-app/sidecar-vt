@@ -25,7 +25,7 @@ tokio-util = { version = "0.7", features = ["codec"] }
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.21"
-nix = { version = "0.27", features = ["process", "net", "fs", "signal"] }
+nix = { version = "0.27", features = ["process", "net", "fs", "signal", "socket", "uio", "poll", "event", "inotify"] }
 libc = "0.2"
 async-trait = "0.1"
 portable-pty = "0.8"
@@ -37,12 +37,18 @@ tempfile = "3"
 notify = "8.2"
 which = "8"
 
+# The process table of Linux (core docs/spec/process-list.md): the members of the terminal of a session, their state, their
+# executable, arguments, working directory and start time.
+[target.'cfg(target_os = "linux")'.dependencies]
+procfs = { version = "0.18", default-features = false }
+
 [[test]]
 name = "fault_injection"
 required-features = ["fault-injection"]
 
 [build-dependencies]
 cc = "1"
+pkg-config = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

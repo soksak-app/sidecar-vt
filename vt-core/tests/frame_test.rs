@@ -1,5 +1,5 @@
 use soksak_sidecar_vt_core::TerminalTheme;
-use soksak_sidecar_vt_core::platform::darwin::frame::{
+use soksak_sidecar_vt_core::frame::{
     CursorBlinkPolicy, CursorRender, Frame, UnfocusedCursor, cursor_blink_visible,
     effective_cursor_shape, metrics, next_cursor_blink_change,
 };
@@ -345,7 +345,7 @@ fn preedit_metadata_reports_effective_overlay_and_inverse_colors() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn fallback_multirun_metadata_bounds_match_the_pixels_in_the_drawn_frame() {
-    use soksak_sidecar_vt_core::platform::darwin::frame::{metrics_for, resolve_font_list};
+    use soksak_sidecar_vt_core::frame::{metrics_for, resolve_font_list};
     let font = resolve_font_list("Menlo").expect("Menlo").font;
     let metrics = metrics_for(&font, 13.0, 1.0).expect("Menlo metrics");
     let width = metrics.cell_width as u32 + 5;
@@ -1738,31 +1738,37 @@ fn wide_preedit_glyph_is_not_clipped_by_its_continuation_cell() {
     );
 }
 
+/// Two installed fixed-pitch families of different cell metrics: the system fonts of macOS, and on Linux the families
+/// of the packages that CI installs (fonts-dejavu-core, fonts-freefont-ttf).
+#[cfg(target_os = "macos")]
+const FAMILIES: [&str; 2] = ["Menlo", "Courier"];
+#[cfg(target_os = "linux")]
+const FAMILIES: [&str; 2] = ["DejaVu Sans Mono", "FreeMono"];
+
 #[test]
 fn a_font_list_uses_the_first_installed_family_and_the_system_font_when_none_is_installed() {
-    use soksak_sidecar_vt_core::platform::darwin::frame::{
-        default_font, metrics_for, resolve_font_list,
-    };
-    let selection =
-        resolve_font_list("No Such Terminal Font Family; Menlo ;Courier").expect("list");
-    assert_eq!(selection.font.family().expect("family"), "Menlo");
+    use soksak_sidecar_vt_core::frame::{default_font, metrics_for, resolve_font_list};
+    let [first, second] = FAMILIES;
+    let selection = resolve_font_list(&format!("No Such Terminal Font Family; {first} ;{second}"))
+        .expect("list");
+    assert_eq!(selection.font.family().expect("family"), first);
     assert_eq!(
         selection.skipped,
         vec!["No Such Terminal Font Family".to_string()]
     );
     assert!(!selection.system);
 
-    let courier = resolve_font_list("Courier;Menlo").expect("list");
+    let other = resolve_font_list(&format!("{second};{first}")).expect("list");
     assert_eq!(
-        courier.font.family().expect("family"),
-        "Courier",
+        other.font.family().expect("family"),
+        second,
         "the list order decides the family"
     );
-    let menlo = metrics_for(&selection.font, 13.0, 2.0).expect("Menlo metrics");
-    let courier_metrics = metrics_for(&courier.font, 13.0, 2.0).expect("Courier metrics");
+    let first_metrics = metrics_for(&selection.font, 13.0, 2.0).expect("first metrics");
+    let second_metrics = metrics_for(&other.font, 13.0, 2.0).expect("second metrics");
     assert_ne!(
-        (menlo.cell_width, menlo.cell_height),
-        (courier_metrics.cell_width, courier_metrics.cell_height),
+        (first_metrics.cell_width, first_metrics.cell_height),
+        (second_metrics.cell_width, second_metrics.cell_height),
         "different families produce different cell metrics"
     );
 
@@ -1816,7 +1822,7 @@ fn drawing_an_unfocused_screen_keeps_its_cursor_shape() {
 /// font under Menlo), it is centered horizontally within the two cells.
 #[test]
 fn a_wide_glyph_narrower_than_two_cells_is_centred_in_them() {
-    use soksak_sidecar_vt_core::platform::darwin::frame::{metrics_for, resolve_font_list};
+    use soksak_sidecar_vt_core::frame::{metrics_for, resolve_font_list};
     let font = resolve_font_list("Menlo").expect("Menlo").font;
     let metrics = metrics_for(&font, 13.0, 1.0).expect("Menlo metrics");
     let cell = metrics.cell_width as u32;

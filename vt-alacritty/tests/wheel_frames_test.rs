@@ -5,6 +5,8 @@
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -48,7 +50,7 @@ impl Hosted {
             .expect("start the writer of the events"),
         );
         let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-        let (serve_out, from_serve) = tokio::io::duplex(16 * 1024 * 1024);
+        let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
         let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
         let port_events = events.clone();
         let factory = Arc::new(move || {
@@ -128,6 +130,10 @@ impl Hosted {
             if let Some(want) = image.get("want") {
                 self.requests += 1;
                 self.wants.push(want.clone());
+                // A wait for the frame request returns at it; every other wait goes on.
+                if matches(&value) {
+                    return value;
+                }
                 continue;
             }
             if image["sequence"].is_u64() && image["token"].is_object() {
@@ -198,7 +204,13 @@ impl Hosted {
             self.tick().await;
             let rows = self.screen().await;
             if rows.iter().any(|row| row == READY) && self.wants.is_empty() {
-                break;
+                // A frame drawn at once within the input window may still be answered, and its answer may bring a frame
+                // request; one more read settles the counts, and a frame request that it brings is ticked in the next round.
+                self.screen().await;
+                if self.wants.is_empty() {
+                    break;
+                }
+                continue;
             }
             if self.wants.is_empty() {
                 // The output has not arrived yet: the next line of the surface is its frame request or its frame.
@@ -208,8 +220,6 @@ impl Hosted {
                 .await;
             }
         }
-        // A frame drawn at once within the input window may still be answered; one more read after it settles the counts.
-        self.screen().await;
         self.count_from();
     }
 

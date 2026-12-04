@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S277-1: sidecar가 Linux x86_64에서 build되고 test를 통과한다. frame은 Pango와 Cairo로 sealed memfd에 그려지고 그 descriptor는 `SCM_RIGHTS`로 image envelope와 함께 전달되며, Linux의 locale, process, process watch, file watch, clock module이 그곳에서 macOS module을 대신하고, PTY output은 `EIO`에서 끝난다. 검증: build(오류 168개)와 PTY, strip, font size, process group, start time, socket read test의 Red, 그 다음 Linux에서 workspace test와 clippy의 Green.
 - S276: version은 0.0.51이며 release run이 S275를 게시한다.
 - S275: service가 쓰는 동안 연결을 닫은 client는 끊긴 연결로 session을 끝내며, 이는 오류 기록이 아니라 `end`와 `cause`를 가진 `sidecar.vt.client_disconnect`로 기록된다(core F1175).
 - S274: version은 0.0.50이며 release run이 S273을 게시한다.

@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::json;
 use serde_json::value::{RawValue, to_raw_value};
 
-use crate::platform::darwin::file_watch::{Change, watch_file};
+use crate::platform::file_watch::{Change, watch_file};
 use crate::policy::{Class, Gate, Policy, is_being_written, parse_policy};
 
 /// The schema number of the lines that this writer writes, which is the number of the core event contract: a reader
@@ -218,15 +218,20 @@ fn now_us() -> u64 {
         .as_micros() as u64
 }
 
-/// The monotonic clock in nanoseconds, which `mach_absolute_time` also reads and which is comparable across the
-/// processes of one boot.
+/// The system-wide monotonic clock in nanoseconds, comparable across the processes of one boot (core
+/// docs/spec/logging.md): `CLOCK_UPTIME_RAW` on macOS, which `mach_absolute_time` also reads, and `CLOCK_MONOTONIC` on
+/// Linux.
 fn mono_ns() -> u64 {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: `time` is a valid timespec that lives through the call.
-    let status = unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut time) };
+    #[cfg(target_os = "macos")]
+    let clock = libc::CLOCK_UPTIME_RAW;
+    #[cfg(target_os = "linux")]
+    let clock = libc::CLOCK_MONOTONIC;
+    let status = unsafe { libc::clock_gettime(clock, &mut time) };
     assert_eq!(status, 0, "the monotonic clock cannot be read");
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }

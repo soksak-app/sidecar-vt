@@ -1,9 +1,9 @@
 // A draw releases the objects that it creates before it returns: the thread that draws in the sidecar has no autorelease
-// pool of its own, so an object that a draw leaves to an outer pool stays allocated for the life of the thread.
+// pool of its own, so an object that a draw leaves to an outer pool stays allocated for the life of the thread. The
+// autorelease pool and the malloc zones that this test counts exist on macOS only.
+#![cfg(target_os = "macos")]
 use soksak_sidecar_vt_core::TerminalTheme;
-use soksak_sidecar_vt_core::platform::darwin::frame::{
-    CursorRender, Frame, UnfocusedCursor, metrics,
-};
+use soksak_sidecar_vt_core::frame::{CursorRender, Frame, UnfocusedCursor, metrics};
 use soksak_sidecar_vt_core::protocol::{Cell, Cursor, CursorShape, Screen};
 
 // Counts the allocated blocks of every malloc zone of this process with the enumerator of the zone, which `heap` uses.

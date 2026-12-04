@@ -111,6 +111,19 @@ fn short_info(pid: i32) -> Result<libc::proc_bsdshortinfo, std::io::Error> {
     }
 }
 
+/// The device of the controlling terminal of the process `pid`, `e_tdev` of its BSD information (core
+/// docs/spec/process-list.md#members). A process without a controlling terminal is an error.
+pub fn controlling_terminal(pid: i32) -> Result<u32, String> {
+    let device = info(pid)
+        .map_err(|error| format!("process {pid}: {error}"))?
+        .e_tdev;
+    // NODEV of sys/types.h, (dev_t)-1, which the libc crate does not export.
+    if device == u32::MAX {
+        return Err(format!("process {pid} has no controlling terminal"));
+    }
+    Ok(device)
+}
+
 /// Reads the BSD information of one process, which holds its group, its status, its start time and
 /// the device of its controlling terminal; the system refuses it for a process of another effective
 /// user.

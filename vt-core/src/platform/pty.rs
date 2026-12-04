@@ -8,24 +8,9 @@ use nix::sys::signal::{Signal, kill};
 #[cfg(unix)]
 use nix::unistd::Pid;
 
-/// Returns the process-group leader that the active PTY platform provides.
-pub fn process_group_leader(
-    #[cfg(unix)] master: &dyn MasterPty,
-    #[cfg(not(unix))] _master: &dyn MasterPty,
-) -> Option<i32> {
-    #[cfg(unix)]
-    {
-        master.process_group_leader()
-    }
-    #[cfg(not(unix))]
-    {
-        None
-    }
-}
-
 /// The foreground process group of the terminal of the master, which `tcgetpgrp` names (core
 /// docs/spec/process-list.md#foreground-program). `process_group_leader` of the PTY library answers
-/// a failure of the call as no group, so this function calls it and reports the failure.
+/// a failure of the call as no group, so this function calls `tcgetpgrp` and reports the failure.
 pub fn foreground_group(master: &dyn MasterPty) -> Result<i32, String> {
     let fd = master
         .as_raw_fd()
@@ -40,8 +25,6 @@ pub fn foreground_group(master: &dyn MasterPty) -> Result<i32, String> {
     Ok(group)
 }
 
-/// The number of bytes in the PTY input queue that the master wrote and the child has not read yet.
-/// This is a diagnostic measurement.
 /// A non-blocking duplicate of the master, which the session task reads and writes. A duplicate
 /// shares the file status flags of the master, and the master then serves only ioctl calls.
 pub fn master_stream(master: &dyn MasterPty) -> Result<std::fs::File, String> {
@@ -60,33 +43,10 @@ pub fn master_stream(master: &dyn MasterPty) -> Result<std::fs::File, String> {
     Ok(duplicate.into())
 }
 
-pub fn pending_input(
-    #[cfg(unix)] master: &dyn MasterPty,
-    #[cfg(not(unix))] _master: &dyn MasterPty,
-) -> Result<usize, String> {
-    #[cfg(unix)]
-    {
-        let fd = master.as_raw_fd().ok_or("PTY master fd is unavailable")?;
-        let mut pending: libc::c_int = 0;
-        // The xnu (BSD-derived) PTY shares a struct tty between the master and the slave. A write
-        // by the master goes into t_rawq/t_canq through line-discipline input processing, and
-        // FIONREAD (ttnread) returns their sum: the bytes the master wrote that the child has not
-        // read yet. TIOCOUTQ reads t_outq, the output the child wrote, so it is not this value
-        // (both were measured in the ownership check to tell them apart). In canonical mode, a line
-        // that is not complete yet stays in the assembly buffer of t_rawq and is not counted.
-        let result = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut pending) };
-        if result < 0 {
-            return Err(format!(
-                "read PTY pending input: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        usize::try_from(pending).map_err(|_| format!("PTY pending input {pending} is negative"))
-    }
-    #[cfg(not(unix))]
-    {
-        Err("PTY pending input is not implemented on this platform".to_string())
-    }
+/// The number of bytes in the PTY input queue that the master wrote and the child has not read yet.
+/// This is a diagnostic measurement.
+pub fn pending_input(master: &dyn MasterPty) -> Result<usize, String> {
+    crate::platform::pending_input(master)
 }
 
 /// What a signal to a process or a group reached.
@@ -130,7 +90,7 @@ pub fn kill_process_group(
                 // ending while it closes the terminal and waits for the output to drain. Such a
                 // group has no process left to end. If a member has not ended, the call fails and
                 // records its state.
-                let members = crate::platform::darwin::process_group::members(group)
+                let members = crate::platform::process_group::members(group)
                     .map_err(|error| format!("kill PTY process group {group}: EPERM; {error}"))?;
                 if members.iter().all(|member| member.ended()) {
                     return Ok(KillResult::Ending);

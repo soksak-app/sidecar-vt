@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Duration, Instant};
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
@@ -357,14 +357,72 @@ async fn watch_requests(
 
 /// The output sender of one connection, and what remains of the transfer images that the connection
 /// carried while waiting for the host's reply.
+/// One line of the output of a connection and the descriptor that travels with it: the sealed memfd of an image envelope
+/// on Linux (core docs/spec/native-surfaces.md#image-frames-on-linux), and none with any other line.
+pub struct OutputLine {
+    pub text: String,
+    pub descriptor: Option<std::os::fd::OwnedFd>,
+}
+
+impl From<String> for OutputLine {
+    fn from(text: String) -> Self {
+        OutputLine {
+            text,
+            descriptor: None,
+        }
+    }
+}
+
+/// The writer of the output of a connection: `SocketOutput`, the connection of the persistent service, which carries the
+/// bytes of each line and the descriptor of an image envelope. The tests implement it as the host that reads the output.
+pub trait OutputWriter: Send {
+    fn write_line(
+        &mut self,
+        line: OutputLine,
+    ) -> impl std::future::Future<Output = std::io::Result<()>> + Send;
+}
+
+/// The output of a connection of the persistent service, a Unix domain socket. A line with a descriptor is sent with
+/// `sendmsg` and the descriptor as `SCM_RIGHTS` ancillary data with the first bytes of the line, so the host reads the
+/// descriptor with the bytes of its line (core docs/spec/native-surfaces.md#image-frames-on-linux); the descriptor is
+/// closed after the send.
+pub struct SocketOutput(pub tokio::net::unix::OwnedWriteHalf);
+
+impl OutputWriter for SocketOutput {
+    async fn write_line(&mut self, line: OutputLine) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let mut bytes = line.text.into_bytes();
+        bytes.push(b'\n');
+        let mut sent = 0;
+        if let Some(descriptor) = line.descriptor {
+            let stream: &tokio::net::UnixStream = self.0.as_ref();
+            sent = stream
+                .async_io(tokio::io::Interest::WRITABLE, || {
+                    let descriptors = [descriptor.as_raw_fd()];
+                    nix::sys::socket::sendmsg::<()>(
+                        stream.as_raw_fd(),
+                        &[std::io::IoSlice::new(&bytes)],
+                        &[nix::sys::socket::ControlMessage::ScmRights(&descriptors)],
+                        nix::sys::socket::MsgFlags::empty(),
+                        None,
+                    )
+                    .map_err(std::io::Error::from)
+                })
+                .await?;
+        }
+        self.0.write_all(&bytes[sent..]).await?;
+        self.0.flush().await
+    }
+}
+
 #[derive(Clone)]
 struct Connection {
-    sender: mpsc::Sender<String>,
+    sender: mpsc::Sender<OutputLine>,
     transfers: Arc<TransferStore>,
 }
 
 impl Connection {
-    fn new(sender: mpsc::Sender<String>, log: Events) -> Self {
+    fn new(sender: mpsc::Sender<OutputLine>, log: Events) -> Self {
         Self {
             sender,
             transfers: TransferStore::new(log),
@@ -546,18 +604,21 @@ impl OutputSink {
     }
 
     pub(crate) async fn send(&self, message: String) -> Result<(), ()> {
-        self.send_carried(message).await.map(|_| ())
+        self.send_carried(message.into()).await.map(|_| ())
     }
 
-    /// Sends the message, and returns the transfer image store of the connection that carried it.
+    /// Sends the line with its descriptor, and returns the transfer image store of the connection that carried it.
     /// If no connection is attached, there is no carrying connection.
-    async fn send_carried(&self, message: String) -> Result<Option<Arc<TransferStore>>, ()> {
+    async fn send_carried(&self, message: OutputLine) -> Result<Option<Arc<TransferStore>>, ()> {
         let connection = self.connection.lock().await.clone();
         match connection {
             Some(connection) => {
-                let observed_message = self.submission_observer.as_ref().map(|_| message.clone());
+                let observed_message = self
+                    .submission_observer
+                    .as_ref()
+                    .map(|_| message.text.clone());
                 if let Some(observer) = &self.submission_observer {
-                    observer(OutputSubmissionStage::Attempt, &message);
+                    observer(OutputSubmissionStage::Attempt, &message.text);
                 }
                 let stage = self.request.as_ref().map(|request| {
                     let stage = request.stage();
@@ -1951,7 +2012,7 @@ fn decorate_screen(
         screen.cursor.shape = policy.shape;
     }
     screen.cursor.focused = focused;
-    screen.cursor.blink_visible = crate::platform::darwin::frame::cursor_blink_visible(
+    screen.cursor.blink_visible = crate::frame::cursor_blink_visible(
         policy.blink,
         screen.cursor.blinking,
         focused,
@@ -1960,11 +2021,8 @@ fn decorate_screen(
         policy.idle_timeout_ms,
     );
     if !focused {
-        screen.cursor.shape = crate::platform::darwin::frame::effective_cursor_shape(
-            screen.cursor.shape,
-            false,
-            policy.unfocused,
-        );
+        screen.cursor.shape =
+            crate::frame::effective_cursor_shape(screen.cursor.shape, false, policy.unfocused);
     }
     screen.cursor.preedit = preedit.clone();
     screen
@@ -2195,7 +2253,7 @@ pub fn screen_message(
     screen: &Screen,
     frame_accepted: bool,
 ) -> Result<(Value, SentScreen), String> {
-    let layout = crate::platform::darwin::frame::render_layout(screen)?;
+    let layout = crate::frame::render_layout(screen)?;
     let (mut members, cells) = screen_message_with_layout(
         segment,
         sequence,
@@ -2219,7 +2277,7 @@ fn screen_message_with_layout(
     frame: Value,
     render: Value,
     screen: &Screen,
-    layout: &crate::platform::darwin::frame::RenderLayout,
+    layout: &crate::frame::RenderLayout,
     frame_accepted: bool,
 ) -> Result<(serde_json::Map<String, Value>, ScreenCells), String> {
     if sequence == 0 {
@@ -2265,7 +2323,7 @@ fn screen_event(
     order: ScreenOrder,
     image: Option<&ImageState>,
     screen: &Screen,
-    layout: &crate::platform::darwin::frame::RenderLayout,
+    layout: &crate::frame::RenderLayout,
 ) -> Result<(String, SentScreen), String> {
     let frame = shown_frame(image);
     let render = image
@@ -2371,7 +2429,7 @@ async fn send_plain_screen(
     sequence: u64,
     image: Option<&ImageState>,
 ) -> bool {
-    let layout = match crate::platform::darwin::frame::render_layout(screen) {
+    let layout = match crate::frame::render_layout(screen) {
         Ok(layout) => layout,
         Err(error) => {
             log.record_error("screen", error);
@@ -2486,7 +2544,7 @@ async fn send_processes(
     session_port: &dyn SessionPort,
     session_id: &str,
     sent: &mut ProcessesSent,
-    watch: &mut crate::platform::darwin::process_watch::ProcessWatch,
+    watch: &mut crate::platform::process_watch::ProcessWatch,
     output_tx: &OutputSink,
     log: &Events,
 ) -> bool {
@@ -2546,20 +2604,25 @@ async fn present_screen(
     }
     let draw_started = std::time::Instant::now();
     let collect_render = collect_render_metadata(log.trace_dir());
-    let draw = crate::platform::darwin::frame::render_layout(&screen).and_then(|layout| {
-        state
-            .frame
-            .draw_render_layout(
-                &layout,
-                &state.metrics,
-                crate::platform::darwin::frame::CursorRender::from_protocol(&screen.cursor),
-                &state.theme,
-                &state.inline_images,
-                collect_render,
-            )
-            .map(|render| (layout, render))
-    });
-    let (layout, render) = match draw {
+    let draw = crate::frame::render_layout(&screen)
+        .and_then(|layout| {
+            state
+                .frame
+                .draw_render_layout(
+                    &layout,
+                    &state.metrics,
+                    crate::frame::CursorRender::from_protocol(&screen.cursor),
+                    &state.theme,
+                    &state.inline_images,
+                    collect_render,
+                )
+                .map(|render| (layout, render))
+        })
+        // The transfer of the drawn frame belongs to the draw: a frame without its transfer is in no image envelope.
+        .and_then(|(layout, render)| {
+            crate::platform::image_token(&state.frame).map(|transfer| (layout, render, transfer))
+        });
+    let (layout, render, transfer) = match draw {
         Ok(result) => result,
         Err(reason) => {
             // The failed screen is in no frame. It stays dirty, so the `screen` event names the
@@ -2609,8 +2672,6 @@ async fn present_screen(
     state.pending_draw = true;
     state.sent_at = Some(std::time::Instant::now());
     state.dirty = false;
-    let nonce = state.frame.nonce();
-    let nonce_b64 = base64_encode(&nonce);
     let image_envelope = json!({
         "surface": surface_id,
         "body": {
@@ -2618,11 +2679,7 @@ async fn present_screen(
                 "name": state.name.clone(),
                 "generation": state.generation,
                 "raster": state.raster,
-                "token": {
-                    "kind": "iosurface-global",
-                    "id": state.frame.id(),
-                    "nonce": nonce_b64
-                },
+                "token": transfer.token,
                 "width": state.width_px,
                 "height": state.height_px,
                 "scale": state.scale,
@@ -2636,7 +2693,11 @@ async fn present_screen(
     // paints the scrollbar track and the padding with its default background; the `view` event
     // sends them after the raster when any of them differs from the last `view` event. The state
     // events of the inline images that this raster drew are sent after them.
-    match output_tx.send_carried(image_envelope.to_string()).await {
+    let line = OutputLine {
+        text: image_envelope.to_string(),
+        descriptor: transfer.descriptor,
+    };
+    match output_tx.send_carried(line).await {
         Ok(carrier) => state.carrier = carrier,
         Err(()) => return false,
     }
@@ -3146,12 +3207,9 @@ fn store_inline_display(
         state.metrics.cell_height.round() as u32,
         state.height_px,
     );
-    let Some(drawn_height) = crate::platform::darwin::frame::inline_image_drawn_height(
-        &data,
-        width,
-        height,
-        preserve_aspect_ratio,
-    ) else {
+    let Some(drawn_height) =
+        crate::frame::inline_image_drawn_height(&data, width, height, preserve_aspect_ratio)
+    else {
         return Err(InlineImageFailure::Rejected(
             "OSC 1337 image data is not decodable as an image".to_string(),
         ));
@@ -4397,7 +4455,7 @@ async fn surface_task(
     // The last process list of the session that the event `processes` sent, and the kqueue that watches the members of its
     // jobs (core docs/spec/process-list.md#session-state).
     let mut processes_sent = ProcessesSent::default();
-    let mut process_watch = match crate::platform::darwin::process_watch::ProcessWatch::new() {
+    let mut process_watch = match crate::platform::process_watch::ProcessWatch::new() {
         Ok(watch) => watch,
         Err(reason) => {
             log.record_error("processes", &reason);
@@ -4514,7 +4572,7 @@ async fn surface_task(
                 if !cursor.visible {
                     return None;
                 }
-                crate::platform::darwin::frame::next_cursor_blink_change(
+                crate::frame::next_cursor_blink_change(
                     cursor_policy.blink,
                     cursor.blinking,
                     focused,
@@ -6219,7 +6277,7 @@ pub async fn serve<R, W>(
 ) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    W: OutputWriter,
 {
     serve_with_options(
         reader,
@@ -6251,7 +6309,7 @@ pub async fn serve_with_submission_observer<R, W>(
 ) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    W: OutputWriter,
 {
     serve_with_options(
         reader,
@@ -6289,7 +6347,7 @@ pub async fn serve_with_registry<R, W>(
 ) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    W: OutputWriter,
 {
     serve_with_options(
         reader,
@@ -6328,13 +6386,13 @@ async fn serve_with_options<R, W>(
 ) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    W: OutputWriter,
 {
     let lines = FramedRead::new(
         PolledReader::new(reader, options.log.clone()),
         LinesCodec::new_with_max_length(REQUEST_LINE_LIMIT),
     );
-    let (output_sender, output_rx) = mpsc::channel::<String>(100);
+    let (output_sender, output_rx) = mpsc::channel::<OutputLine>(100);
     let connection = Connection::new(output_sender, options.log.clone());
     let transfers = connection.transfers.clone();
     let output_tx = if options.registry.is_some() {
@@ -7914,11 +7972,11 @@ impl std::error::Error for OutputClosed {}
 
 pub(crate) async fn run_output_loop<W>(
     mut writer: W,
-    mut output_rx: mpsc::Receiver<String>,
+    mut output_rx: mpsc::Receiver<OutputLine>,
     log: Events,
 ) -> std::io::Result<()>
 where
-    W: AsyncWrite + Unpin,
+    W: OutputWriter,
 {
     // A write that the closed connection of the client refuses ends the output with OutputClosed, and any other failure is an
     // error of the output.
@@ -7930,9 +7988,8 @@ where
     };
     while let Some(output) = output_rx.recv().await {
         let started = std::time::Instant::now();
-        writer.write_all(output.as_bytes()).await.map_err(closed)?;
-        writer.write_all(b"\n").await.map_err(closed)?;
-        writer.flush().await.map_err(closed)?;
+        let bytes = output.text.len();
+        writer.write_line(output).await.map_err(closed)?;
         let elapsed = started.elapsed();
         // Output-blocked instrument: if the peer does not read, this write waits, and when the
         // output channel is full, the surface actions and the input loop stop.
@@ -7940,7 +7997,7 @@ where
             log.emit(
                 Level::Info,
                 "sidecar.vt.output_blocked",
-                &serde_json::json!({"us": elapsed.as_micros() as u64, "bytes": output.len()}),
+                &serde_json::json!({"us": elapsed.as_micros() as u64, "bytes": bytes}),
             );
         }
     }
@@ -8169,9 +8226,7 @@ impl SessionPort for LocalSessionPort {
                 // The session starts in its directory, or in the home directory when the open names none.
                 let working_directory = match &directory {
                     Some(directory) => std::path::PathBuf::from(directory),
-                    None => {
-                        std::path::PathBuf::from(crate::platform::darwin::account::home_directory()?)
-                    }
+                    None => std::path::PathBuf::from(crate::account::home_directory()?),
                 };
                 Launch::Program(
                     crate::pty::resolve_program(program, &working_directory)?,

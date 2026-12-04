@@ -4,6 +4,8 @@
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::Value;
@@ -38,7 +40,7 @@ async fn served_session() -> Vec<Value> {
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let factory = make_default_session_port_factory(log.clone());
     let (mut to_serve, serve_in) = tokio::io::duplex(64 * 1024);
-    let (serve_out, from_serve) = tokio::io::duplex(64 * 1024);
+    let (serve_out, from_serve) = host_output::pair(64 * 1024);
     let handle = log.clone();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
@@ -52,11 +54,31 @@ async fn served_session() -> Vec<Value> {
         )
         .await
         .unwrap();
+    // The frame requests of the surface, which the wait answers with a tick as the host does at a display frame: output that
+    // arrives after the input window of the line is drawn only at a tick (docs/spec/vt-core.md#frame-requests).
+    let (wanted, mut wants) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let reader = tokio::spawn(async move {
+        let mut lines = BufReader::new(from_serve).lines();
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let value: Value = serde_json::from_str(&line).unwrap();
+            if value["body"]["image"].get("want").is_some() {
+                let _ = wanted.send(());
+            }
+        }
+    });
     // The surface task takes the output when it chooses and nothing tells the test; it asks the file until a frame includes the
-    // echo of the line, and answers each new image as the host does, so the next draw is released.
+    // echo of the line, and answers each frame request and each new image as the host does, so the next draw is released.
     let mut answered = 0u64;
+    let mut ticks = 0u64;
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
+            while wants.try_recv().is_ok() {
+                ticks += 1;
+                let tick = format!(
+                    "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
+                );
+                to_serve.write_all(tick.as_bytes()).await.unwrap();
+            }
             log.flush(Duration::from_secs(10))
                 .expect("flush the writer");
             let lines = read_run_lines(log.path()).expect("read the events");
@@ -94,8 +116,7 @@ async fn served_session() -> Vec<Value> {
     .await
     .expect("no frame includes the echo");
     drop(to_serve);
-    let mut lines = BufReader::new(from_serve).lines();
-    while lines.next_line().await.unwrap().is_some() {}
+    reader.await.unwrap();
     task.await.unwrap();
     log.flush(Duration::from_secs(10))
         .expect("flush the writer");
@@ -251,7 +272,7 @@ async fn viewed_session() -> Vec<Value> {
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let factory = make_default_session_port_factory(log.clone());
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(1 << 20);
+    let (serve_out, from_serve) = host_output::pair(1 << 20);
     let handle = log.clone();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;

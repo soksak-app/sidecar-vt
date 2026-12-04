@@ -125,6 +125,7 @@ async fn repeated_short_lived_sessions_close_without_process_group_races() {
 // does not read leaves every written byte pending. Writes happen after the child enables raw mode,
 // as a full-screen program that writes mouse reports does. In canonical mode, bytes before their
 // line is complete stay in the line assembly buffer and are not reflected in the queue.
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_measurement_counts_master_written_bytes_a_non_reading_child_has_not_read() {
     let _test_lock = lifecycle_test_lock().await;
@@ -200,6 +201,7 @@ async fn pty_measurement_counts_master_written_bytes_a_non_reading_child_has_not
 
 // A child that reads empties the queue. The test fails if the count does not reach 0 within a
 // finite time.
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_measurement_drains_to_zero_as_the_child_reads() {
     let _test_lock = lifecycle_test_lock().await;
@@ -260,6 +262,34 @@ async fn pty_measurement_drains_to_zero_as_the_child_reads() {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    service.close(&session).expect("close failed");
+}
+
+// Linux has no measurement of the bytes that the master wrote and the child has not read, so the measurement of an open
+// session is the explicit error of an operation that Linux does not implement (docs/spec/vt-core.md#linux-platform).
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pty_measurement_is_not_implemented_on_linux() {
+    let _test_lock = lifecycle_test_lock().await;
+    let _native_test_lock = native_pty_test_lock();
+    let service = PtyService::new(events_test::TestEvents::new().handle());
+    let (tx, _rx) = soksak_sidecar_vt_core::pty::output_channel();
+    let session = service
+        .open(
+            "/bin/sh",
+            &["-c".into(), "sleep 30".into()],
+            None,
+            80,
+            24,
+            tx,
+        )
+        .expect("PTY setup failed; real PTY errors must fail this test");
+    assert_eq!(
+        service
+            .pty_measurement(&session)
+            .map(|measurement| measurement.pending),
+        Err("read PTY pending input: not implemented on linux".to_string())
+    );
     service.close(&session).expect("close failed");
 }
 
@@ -331,20 +361,15 @@ async fn written_output_counts_exact_child_output_bytes() {
     let expected = b"MEASURED".len() as u64;
     let started = std::time::Instant::now();
     let written = loop {
-        let measurement = service
-            .pty_measurement(&session)
-            .expect("PTY measurement is unavailable");
-        assert_eq!(
-            measurement.pending, 0,
-            "nothing was written to this child, so no input byte may be pending"
-        );
-        if measurement.written >= expected {
-            break measurement.written;
+        let written = service
+            .written_output(&session)
+            .expect("the count of the output is unavailable");
+        if written >= expected {
+            break written;
         }
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
-            "the reader did not count {expected} output bytes within two seconds; counted {} so far",
-            measurement.written
+            "the reader did not count {expected} output bytes within two seconds; counted {written} so far"
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
@@ -427,6 +452,7 @@ async fn child_reads_exact_bytes_written_through_the_production_path() {
 
 /// macOS answers a signal to a process group whose members are all zombies with EPERM. No target
 /// remains in such a group to terminate, so close succeeds.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_process_group_of_only_zombies_is_already_terminated() {
     use std::os::unix::process::CommandExt;
@@ -470,9 +496,10 @@ fn a_process_group_of_only_zombies_is_already_terminated() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn process_group_members_report_running_and_ended_processes() {
-    use soksak_sidecar_vt_core::platform::darwin::process_group::{Member, members};
+    use soksak_sidecar_vt_core::platform::process_group::{Member, members};
     use std::os::unix::process::CommandExt;
     let _test_lock = LIFECYCLE_LOCK.blocking_lock();
     let _native_test_lock = native_pty_test_lock();
@@ -519,9 +546,10 @@ fn process_group_members_report_running_and_ended_processes() {
 /// When a shell ends with unread PTY output, the kernel closes the slave and waits for the output
 /// to drain. During that wait the shell is exiting, not a zombie, and macOS answers signals to its
 /// group with EPERM.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_process_group_whose_members_are_exiting_is_already_terminated() {
-    use soksak_sidecar_vt_core::platform::darwin::process_group::members;
+    use soksak_sidecar_vt_core::platform::process_group::members;
     use std::os::fd::FromRawFd;
     use std::os::unix::process::CommandExt;
     let _test_lock = LIFECYCLE_LOCK.blocking_lock();

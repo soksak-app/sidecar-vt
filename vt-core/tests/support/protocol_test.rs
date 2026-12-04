@@ -1,7 +1,7 @@
 use super::*;
 use tokio::io::BufReader;
 
-fn test_connection(sender: mpsc::Sender<String>) -> Connection {
+fn test_connection(sender: mpsc::Sender<OutputLine>) -> Connection {
     Connection::new(
         sender,
         crate::events::test_support::TestEvents::new().handle(),
@@ -279,6 +279,7 @@ async fn previous_client_eof_preserves_new_attachment_output() {
         tokio::time::timeout(Duration::from_secs(2), new_receiver.recv())
             .await
             .expect("new attachment output timed out")
+            .map(|line| line.text)
             .as_deref(),
         Some("new attachment screen")
     );
@@ -628,7 +629,7 @@ async fn a_surface_reopened_after_its_closed_notice_is_not_a_stale_attachment() 
     .expect("input loop failed");
     let mut replies = Vec::new();
     while let Ok(line) = receiver.try_recv() {
-        replies.push(line);
+        replies.push(line.text);
     }
     assert!(
         replies
@@ -673,7 +674,7 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
         let serving = tokio::spawn(serve_with_registry(
             Arc::new(|| Box::new(FakeEngine::new()) as Box<dyn Engine>),
             BufReader::new(service_read),
-            service_write,
+            crate::protocol::SocketOutput(service_write),
             Arc::new(move || {
                 Arc::new(LocalSessionPort::new(Arc::clone(&pty))) as Arc<dyn SessionPort>
             }),
@@ -739,7 +740,7 @@ async fn close_owner_closes_open_pty_surfaces_without_error() {
         let serving = tokio::spawn(serve_with_registry(
             Arc::new(|| Box::new(FakeEngine::new()) as Box<dyn Engine>),
             BufReader::new(service_read),
-            service_write,
+            crate::protocol::SocketOutput(service_write),
             Arc::new(move || {
                 Arc::new(LocalSessionPort::new_with_owner(
                     Arc::clone(&port_pty),
@@ -847,7 +848,7 @@ async fn a_surface_reopened_after_its_close_request_is_not_a_stale_attachment() 
     .expect("input loop failed");
     let mut replies = Vec::new();
     while let Ok(line) = receiver.try_recv() {
-        replies.push(line);
+        replies.push(line.text);
     }
     assert!(
         replies
@@ -890,7 +891,7 @@ async fn a_surface_message_after_its_owner_close_is_not_a_stale_attachment() {
     .expect("input loop failed");
     let mut replies = Vec::new();
     while let Ok(line) = receiver.try_recv() {
-        replies.push(line);
+        replies.push(line.text);
     }
     assert!(
         replies
@@ -949,7 +950,7 @@ async fn assert_closed_answer_follows_the_session_close(registry: Option<Arc<Per
             biased;
             result = &mut input => panic!("the input loop ended before the close answer: {result:?}"),
             line = receiver.recv() => {
-                let line = line.expect("the output closed before the close answer");
+                let line = line.expect("the output closed before the close answer").text;
                 if line.contains(r#""closed":true"#) {
                     break line;
                 }

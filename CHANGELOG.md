@@ -1,5 +1,6 @@
 # Changelog
 
+- S277-1: The sidecar builds and passes its tests on Linux x86_64: frames are drawn with Pango and Cairo into a sealed memfd whose descriptor travels with its image envelope over `SCM_RIGHTS`, the Linux modules of locale, processes, process watch, file watch and clock replace the macOS modules there, and PTY output ends at `EIO`. Verification: Red of the build (168 errors) and of the PTY, strip, font size, process group, start time and socket read tests, then Green of the workspace tests and clippy on Linux.
 - S276: The version is 0.0.51, so the release run publishes S275.
 - S275: A client that closes its connection while the service writes to it ends its session as a lost connection, recorded in `sidecar.vt.client_disconnect` with `end` and `cause`, and not as an error record (core F1175).
 - S274: The version is 0.0.50, so the release run publishes S273.

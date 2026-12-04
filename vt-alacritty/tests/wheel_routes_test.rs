@@ -7,6 +7,8 @@
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -144,7 +146,7 @@ async fn run_case(case: &Value) -> Vec<String> {
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let factory = make_default_session_port_factory(log.clone());
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(1 << 20);
+    let (serve_out, from_serve) = host_output::pair(1 << 20);
     let handle = log.clone();
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;

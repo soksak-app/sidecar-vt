@@ -5,6 +5,8 @@
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[path = "../../vt-core/tests/support/host_output_test.rs"]
+mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
@@ -33,7 +35,7 @@ fn start_service() -> Service {
     let engine_factory = Arc::new(|| Box::new(AlacrittyEngine::new()) as Box<dyn Engine>);
     let factory = make_default_session_port_factory(log.clone());
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
-    let (serve_out, from_serve) = tokio::io::duplex(1 << 20);
+    let (serve_out, from_serve) = host_output::pair(1 << 20);
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, log).await;
     });
@@ -100,7 +102,7 @@ const STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 struct ChildService {
     child: tokio::process::Child,
     stdout: Lines<BufReader<tokio::process::ChildStdout>>,
-    lines: Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    lines: Lines<BufReader<host_output::SocketLines>>,
     writer: tokio::net::unix::OwnedWriteHalf,
 }
 
@@ -143,7 +145,7 @@ async fn start_child_service(home: &std::path::Path, root: &std::path::Path) -> 
         .await
         .expect("connect to the socket of the service");
     let (read, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
+    let mut lines = BufReader::new(host_output::SocketLines(read)).lines();
     let hello = json!({"operation": "hello", "protocol": 1, "token": token, "client": root.to_string_lossy()});
     writer
         .write_all(format!("{hello}\n").as_bytes())
