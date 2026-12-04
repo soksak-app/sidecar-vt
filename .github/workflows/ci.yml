@@ -24,6 +24,14 @@ jobs:
       - name: Install the Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig-dev fonts-dejavu-core fonts-freefont-ttf zsh locales
+      # The zshrc of the system runs compinit, which asks whether to use a directory of completion functions that a group or
+      # other users can write, and the shell tests wait for a prompt; the step removes those write permissions and fails when
+      # compaudit still names a directory.
+      - name: Secure the zsh completion directories
+        if: runner.os == 'Linux'
+        run: |
+          zsh -fc 'autoload -Uz compaudit; compaudit' | xargs -r sudo chmod g-w,o-w
+          zsh -fc 'autoload -Uz compaudit; insecure=$(compaudit); [[ -z $insecure ]] || { print -u2 "insecure: $insecure"; exit 1 }'
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: 1.98.0

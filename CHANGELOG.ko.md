@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S277-3: completion directory를 group이 쓸 수 있는 Linux runner에서도 CI run이 zsh test를 통과하고, `image_reattach_test`는 terminal이 다음 row로 넘긴 입력 command를 찾는다.
 - S277-2: CI가 macOS와 Linux runner에서 `make test`를 실행하고, release run이 각 runner에서 release file을 build해 둘을 한 tag 아래에 게시하므로 release에 linux-x64 artifact가 있다. 검증: workflow test의 Red(`ci.yml must run on darwin-arm64 and linux-x64 runners`), 그 다음 Green(workflow test 통과).
 - S277-1: sidecar가 Linux x86_64에서 build되고 test를 통과한다. frame은 Pango와 Cairo로 sealed memfd에 그려지고 그 descriptor는 `SCM_RIGHTS`로 image envelope와 함께 전달되며, Linux의 locale, process, process watch, file watch, clock module이 그곳에서 macOS module을 대신하고, PTY output은 `EIO`에서 끝난다. 검증: build(오류 168개)와 PTY, strip, font size, process group, start time, socket read test의 Red, 그 다음 Linux에서 workspace test와 clippy의 Green.
 - S276: version은 0.0.51이며 release run이 S275를 게시한다.

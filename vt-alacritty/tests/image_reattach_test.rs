@@ -175,6 +175,26 @@ impl Hosted {
             .await;
     }
 
+    /// Reads the screen until its rows, joined without separators, satisfy `matches`, so a line that the terminal wrapped onto
+    /// the next row still matches. A read that does not match waits for the next drawn frame, as `screen_until` does.
+    async fn screen_text_until(&mut self, matches: impl Fn(&str) -> bool) {
+        let mut shown: Vec<String> = Vec::new();
+        loop {
+            let drawn = self.frames.len();
+            let rows = self.screen().await;
+            if matches(&rows.concat()) {
+                return;
+            }
+            if rows != shown {
+                eprintln!("screen: {rows:?}");
+                shown = rows;
+            }
+            if self.frames.len() == drawn {
+                self.next_frame().await;
+            }
+        }
+    }
+
     /// Reads the screen until a row satisfies `matches`. A read that does not match waits for the next drawn frame, which
     /// follows any later output, unless a frame arrived during the read, whose output the read may not show.
     async fn screen_until(&mut self, matches: impl Fn(&str) -> bool) {
@@ -236,8 +256,9 @@ async fn an_image_configured_after_a_detach_draws_later_shell_output() {
     // the prompt then precedes the output of the line on its row.
     hosted.screen_until(|row| !row.is_empty()).await;
     hosted.type_line(&format!("sleep 0.5; echo {MARKER}")).await;
+    // The prompt names the host, so the typed line can wrap onto the next row.
     hosted
-        .screen_until(|row| row.ends_with(&format!("echo {MARKER}")))
+        .screen_text_until(|text| text.contains(&format!("echo {MARKER}")))
         .await;
     hosted.screen().await;
     hosted.count_from();

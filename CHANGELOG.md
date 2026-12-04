@@ -1,5 +1,6 @@
 # Changelog
 
+- S277-3: The CI run passes the zsh tests on Linux runners whose completion directories a group can write, and `image_reattach_test` finds a typed command that the terminal wrapped onto the next row.
 - S277-2: CI runs `make test` on macOS and Linux runners, and the release run builds the release file on each runner and publishes both under one tag, so the release has a linux-x64 artifact. Verification: Red of the workflow test (`ci.yml must run on darwin-arm64 and linux-x64 runners`), then Green (the workflow tests pass).
 - S277-1: The sidecar builds and passes its tests on Linux x86_64: frames are drawn with Pango and Cairo into a sealed memfd whose descriptor travels with its image envelope over `SCM_RIGHTS`, the Linux modules of locale, processes, process watch, file watch and clock replace the macOS modules there, and PTY output ends at `EIO`. Verification: Red of the build (168 errors) and of the PTY, strip, font size, process group, start time and socket read tests, then Green of the workspace tests and clippy on Linux.
 - S276: The version is 0.0.51, so the release run publishes S275.
