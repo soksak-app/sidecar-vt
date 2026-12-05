@@ -1480,8 +1480,8 @@ async fn answer_program(events: &[EngineEvent], context: &FeedContext, pty: &str
 
 /// Applies the engine events of one output to the program status of the session. When the records change, the state that
 /// the records give is sent to the owner as `session.program` if it differs from the state sent last (core
-/// docs/spec/persistent-services.md#owned-sessions), and is kept for the `sessions` answer. The status is read from the records only, so a session whose records
-/// give no state sends nothing.
+/// docs/spec/persistent-services.md#owned-sessions), and is kept for the `sessions` answer. The status is read from the records only, by the one rule of
+/// [`program_state`]: records that give no state send the state null when the state sent last was not null.
 async fn follow_program(
     events: Vec<EngineEvent>,
     program: &mut ProgramStatusTracker,
@@ -1518,19 +1518,18 @@ async fn follow_program(
             Subject::session(pty, &[]),
             &change.current.to_log_json(),
         );
-        let Some(state) = program_state(&change.current.records) else {
-            continue;
-        };
+        let state = program_state(&change.current.records);
         {
             let mut sent = state_sent
                 .lock()
                 // default: the state is one value that each holder replaces whole, so a panic of another holder leaves it
                 // consistent.
                 .unwrap_or_else(|error| error.into_inner());
-            if *sent == Some(state) {
+            // A session opens with the state null, so records without a state send nothing until a state was sent.
+            if *sent == state {
                 continue;
             }
-            *sent = Some(state);
+            *sent = state;
         }
         let line = json!({"surface": owner, "body": {"event": "session.program", "session": session, "state": state}});
         let connection = sink.lock().await.clone();

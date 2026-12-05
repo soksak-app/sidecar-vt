@@ -4975,7 +4975,7 @@ async fn surface_task(
                             requested_image = image;
                             headless = requested_image.is_none();
                             program_state_sent = None;
-                        record_surface_mode(&log, &surface_id, headless, "open");
+                            record_surface_mode(&log, &surface_id, headless, "open");
                             if !exit_pending && output_tx.reply(json!({"surface": surface_id, "body": {"event": "exit"}})).await.is_err() { return; }
                             alternate_sent = Some(AlternateRows::default());
                             if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
@@ -5139,7 +5139,7 @@ async fn surface_task(
                         if image_released {
                             headless = true;
                             program_state_sent = None;
-                        record_surface_mode(&log, &surface_id, headless, "reconnect");
+                            record_surface_mode(&log, &surface_id, headless, "reconnect");
                         }
                     }
                     SurfaceCommand::ImageDetach { detach, request_check } => {
@@ -6509,7 +6509,7 @@ async fn surface_task(
                                 image_state = Some(new_state);
                                 headless = false;
                                 program_state_sent = None;
-                        record_surface_mode(&log, &surface_id, headless, "configure");
+                                record_surface_mode(&log, &surface_id, headless, "configure");
                                 let shown = match (session_id.as_ref(), ended_session.as_ref()) {
                                     (Some(sid), _) => {
                                         if let Err(error) = session_port.resize(sid, cols, rows).await {

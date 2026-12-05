@@ -321,17 +321,18 @@ pub struct RecordView {
     pub app: Option<String>,
 }
 
-/// The program state that an owned session reports to its owner (core docs/spec/program-state.md#value): `blocked` while a
-/// record is blocked, else `working` while a record works, else `idle` while a record rests and none failed. The records
-/// that state none of the three, such as no record, a notice alone or a failed record, give None: the state is then not
-/// known, and the owner keeps the last state that it received, because the owner's states have no other value.
+/// The state of the program state value of a session (core docs/spec/terminal-state.md#program-state-value), one rule for the
+/// terminal page of a mounted tab, the background session of a hidden tab and an owned session: `blocked` while a record is
+/// blocked, else `working` while a record works, else `idle` while a record is idle, done or error, because a program that
+/// reported a failure rests at its prompt. Records that state none of these, such as no record or a notice alone, give None,
+/// which is the value `null`.
 pub fn program_state(records: &[RecordView]) -> Option<&'static str> {
     let has = |state: ProgramState| records.iter().any(|view| view.record.state == state);
     if has(ProgramState::Blocked) {
         Some("blocked")
     } else if has(ProgramState::Working) {
         Some("working")
-    } else if !has(ProgramState::Error) && (has(ProgramState::Idle) || has(ProgramState::Done)) {
+    } else if has(ProgramState::Idle) || has(ProgramState::Done) || has(ProgramState::Error) {
         Some("idle")
     } else {
         None
@@ -339,19 +340,11 @@ pub fn program_state(records: &[RecordView]) -> Option<&'static str> {
 }
 
 /// The program state value of the session of a surface that holds no image (core docs/spec/program-state.md#value), as the
-/// terminal page reports it for a mounted tab: null when no record gives a state, else `{state, pid, app}`. `state` is
-/// `blocked` while a record is blocked, else `working` while a record works, else `idle` while a record is idle, done or
-/// error; `pid` is the process id of the foreground program, or null; `app` is the program name of the first record, in
-/// the order of the change event, that names one, or null (docs/spec/vt-core.md#background-program-state).
+/// terminal page reports it for a mounted tab: null when [`program_state`] gives no state, else `{state, pid, app}`, where
+/// `pid` is the process id of the foreground program, or null, and `app` is the program name of the first record, in the order
+/// of the change event, that names one, or null (docs/spec/vt-core.md#background-program-state).
 pub fn surface_program(records: &[RecordView], foreground: Option<i32>) -> Value {
-    let has = |state: ProgramState| records.iter().any(|view| view.record.state == state);
-    let state = if has(ProgramState::Blocked) {
-        "blocked"
-    } else if has(ProgramState::Working) {
-        "working"
-    } else if has(ProgramState::Idle) || has(ProgramState::Done) || has(ProgramState::Error) {
-        "idle"
-    } else {
+    let Some(state) = program_state(records) else {
         return Value::Null;
     };
     let app = records

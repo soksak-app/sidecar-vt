@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S312: owned session은 terminal page와 background session의 한 규칙으로 program 상태를 준다. 마지막으로 보낸 상태를 유지하지 않고, `error` record는 `idle`을 주며 상태가 없는 record는 상태 뒤에 `null`을 보낸다(core F1876).
 - S309: `screen.read`에 답하는 전체 화면 메시지는 요청의 답으로 그 `cids`를 담고, 인코딩할 수 없는 화면은 `screenFailed`로 답하므로 core의 core.tab.read가 숨은 탭의 화면을 받는다(core F1869).
 - S307: `program`을 가진 `open`은 옆의 `shell`을 쓰지 않으므로, 셸 설정을 담은 프로그램 탭의 background open은 `open program and shell are both set`으로 거부되지 않고 그 session을 시작하거나 다시 붙는다(core F1869).
 - S306: 숨은 탭의 background session처럼 image가 없는 표면은 image 없는 open 때마다, 그리고 바뀔 때마다 자기 session의 program state 값을 담은 `{event: "program.state", program}`을 보내므로 core가 숨은 탭의 program을 보고한다(core F1869). 검증: `background_program_test`의 Red(`program.state` 없음, 시간 제한), 그다음 Green과 `make test`.

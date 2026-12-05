@@ -12,7 +12,9 @@ mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
-use soksak_sidecar_vt_core::program_status::{ProgramStatusTracker, program_state, surface_program};
+use soksak_sidecar_vt_core::program_status::{
+    ProgramStatusTracker, program_state, surface_program,
+};
 use soksak_sidecar_vt_core::{Engine, EngineEvent};
 
 const CASES: &str = include_str!("fixtures/terminal-state-program-status.json");
