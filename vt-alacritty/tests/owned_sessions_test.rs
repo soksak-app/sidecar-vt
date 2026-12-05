@@ -1462,10 +1462,39 @@ async fn read_without_a_range_answers_the_absolute_line_of_its_first_row() {
     );
 }
 
+/// Ends the owned session that `surface` shows and waits for the exit event of the surface and the reply of the end.
+async fn end_shown(service: &mut Service, surface: &str, session: &str) {
+    service
+        .send("o1", "e1", json!({"operation": "end", "session": session}))
+        .await;
+    let (mut answered, mut exited) = (false, false);
+    while !(answered && exited) {
+        let line = service
+            .line_where("the reply of the end or the exit of the surface", |value| {
+                value["cids"]
+                    .as_array()
+                    .is_some_and(|cids| cids.iter().any(|cid| cid == "e1"))
+                    || (value["surface"] == surface && value["body"]["event"] == "exit")
+            })
+            .await;
+        if line["body"]["event"] == "exit" {
+            exited = true;
+        } else {
+            assert_eq!(line["body"]["ended"], true);
+            answered = true;
+        }
+    }
+}
+
+/// A surface whose owned session ended keeps its actor and the screen of the session (docs/spec/vt-core.md#ended-surface): a
+/// read answers that screen, an input is refused as the input of an ended session, the other surfaces of the connection stay,
+/// and an attach of another open session shows that session in the same surface.
 #[tokio::test]
-async fn a_request_of_a_surface_whose_session_ended_is_refused_and_the_connection_stays() {
+async fn a_surface_whose_owned_session_ended_keeps_its_screen_and_attaches_another_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
-    let ended = service.open_session("o1", "c1", cat_params()).await;
+    let ended = service
+        .open_session("o1", "c1", shell_params("printf FIRST; exec cat"))
+        .await;
     service
         .send(
             "o1",
@@ -1479,36 +1508,69 @@ async fn a_request_of_a_surface_whose_session_ended_is_refused_and_the_connectio
         .to_string();
     assert_eq!(service.attach("t1", "a1", &ended).await["attached"], true);
     assert_eq!(service.attach("t2", "a2", &other).await["attached"], true);
-    service
-        .send("o1", "e1", json!({"operation": "end", "session": ended}))
-        .await;
-    assert_eq!(service.reply("e1").await["ended"], true);
-    // The actor of t1 ends after the session; until then a read of t1 still answers its screen.
-    let mut refusal = Value::Null;
-    for attempt in 0..50 {
-        let cid = format!("r{attempt}");
-        service
-            .send("t1", &cid, json!({"operation": "screen.read"}))
-            .await;
-        let line = service
-            .line_where("an answer of t1", |value| {
-                value["surface"] == "t1"
-                    && (value["body"]["event"] == "screen" || value["body"].get("error").is_some())
-            })
-            .await;
-        if line["body"].get("error").is_some() {
-            refusal = line["body"].clone();
+    let mut screen = String::new();
+    for _ in 0..50 {
+        screen = service.screen_text("t1").await;
+        if screen.contains("FIRST") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let reason = refusal["error"].as_str().unwrap_or_default();
+    assert!(screen.contains("FIRST"), "t1 shows no output: {screen:?}");
+    end_shown(&mut service, "t1", &ended).await;
+
+    let screen = service.screen_text("t1").await;
     assert!(
-        reason.starts_with("surface t1 has no live session: "),
-        "the read of t1 was not refused: {refusal}"
+        screen.contains("FIRST"),
+        "the surface keeps the screen of its ended session: {screen:?}"
+    );
+    service
+        .send(
+            "t1",
+            "i1",
+            json!({"operation": "input", "actions": [{"type": "insert", "text": "x", "replacementRange": null, "attributed": false}],
+                "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}),
+        )
+        .await;
+    let refused = service.reply("i1").await;
+    assert_eq!(refused["error"], "sessionEnded", "{refused}");
+    assert_eq!(refused["request"]["operation"], "input", "{refused}");
+    assert_eq!(
+        service.attach("t1", "a3", &ended).await["error"],
+        format!("session {ended} is not open"),
+        "the ended session is attached no more"
     );
     let screen = service.screen_text("t2").await;
     assert!(screen.lines().count() > 0, "t2 answered no screen");
+
+    service
+        .send(
+            "o1",
+            "c3",
+            open_body(
+                "k-third",
+                size(400.0, 200.0, 2.0),
+                shell_params("printf THIRD; exec cat"),
+            ),
+        )
+        .await;
+    let third = service.reply("c3").await["session"]
+        .as_str()
+        .expect("the third open names a session")
+        .to_string();
+    assert_eq!(service.attach("t1", "a4", &third).await["attached"], true);
+    let mut screen = String::new();
+    for _ in 0..50 {
+        screen = service.screen_text("t1").await;
+        if screen.contains("THIRD") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        screen.contains("THIRD") && !screen.contains("FIRST"),
+        "the surface shows the new session on a new screen: {screen:?}"
+    );
 }
 
 #[tokio::test]
@@ -1540,45 +1602,6 @@ async fn a_session_that_its_owner_ended_sends_no_session_ended_event() {
         event["body"]["session"],
         ended.as_str(),
         "the session that its owner ended sent session.ended: {event}"
-    );
-}
-
-#[tokio::test]
-async fn a_refused_request_of_an_ended_surface_actor_records_its_operation() {
-    let logs = tempfile::tempdir().expect("create the folder of the events");
-    let mut service = start_service_logging(PersistentRegistry::new(), "o1", logs.path());
-    let session = service.open_session("o1", "c1", cat_params()).await;
-    assert_eq!(service.attach("t1", "a1", &session).await["attached"], true);
-    service
-        .send("o1", "e1", json!({"operation": "end", "session": session}))
-        .await;
-    assert_eq!(service.reply("e1").await["ended"], true);
-    let mut recorded = false;
-    for attempt in 0..50 {
-        service
-            .send(
-                "t1",
-                &format!("r{attempt}"),
-                json!({"operation": "screen.read"}),
-            )
-            .await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        recorded = std::fs::read_dir(logs.path())
-            .expect("read the folder of the events")
-            .flatten()
-            .any(|file| {
-                std::fs::read_to_string(file.path()).is_ok_and(|text| {
-                    text.contains("surface request screen.read")
-                        && text.contains("surface t1 has no live session")
-                })
-            });
-        if recorded {
-            break;
-        }
-    }
-    assert!(
-        recorded,
-        "no record names the operation of the refused request"
     );
 }
 
@@ -1684,20 +1707,11 @@ async fn the_attach_and_each_input_of_a_surface_record_the_session_that_they_rea
 }
 
 // The host sets the drawing state of a tab after the session of the tab ended, because the layout and the drawing of a tab are
-// facts of the tab (S264): a drawing state for a surface whose actor ended with its session is answered with no reply and no
-// effect, and recorded as sidecar.vt.drawing.ended, while every other request of that surface is still refused.
+// facts of the tab (S264): the actor of a surface whose session exited applies a drawing state as it does while the session runs,
+// and answers it with no reply (docs/spec/vt-core.md#ended-surface).
 #[tokio::test]
 async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_an_error() {
-    let folder = tempfile::tempdir().expect("create the folder of the events");
-    let policy = folder.path().join("log-policy.json");
-    std::fs::write(
-        &policy,
-        json!({"schema": 1, "classes": {"lifecycle": "debug", "input": "error", "call": "error", "io": "error", "frame": "error"}}).to_string(),
-    )
-    .expect("write the policy file");
-    let logs = folder.path().join("logs");
-    let (mut service, events) =
-        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy), None);
+    let mut service = start_service(PersistentRegistry::new(), "o1");
     let session = service
         .open_session("o1", "c1", shell_params("read line; exit 0"))
         .await;
@@ -1723,34 +1737,10 @@ async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_a
         )
         .await;
     service
-        .line_where("the session.ended event", |value| {
-            value["body"]["event"] == "session.ended"
-                && value["body"]["session"] == session.as_str()
+        .line_where("the exit of t1", |value| {
+            value["surface"] == "t1" && value["body"]["event"] == "exit"
         })
         .await;
-    // The actor of t1 ends after the session; a read of t1 is refused once it has ended.
-    let mut ended = false;
-    for attempt in 0..50 {
-        service
-            .send(
-                "t1",
-                &format!("r{attempt}"),
-                json!({"operation": "screen.read"}),
-            )
-            .await;
-        let line = service
-            .line_where("an answer of t1", |value| {
-                value["surface"] == "t1"
-                    && (value["body"]["event"] == "screen" || value["body"].get("error").is_some())
-            })
-            .await;
-        if line["body"].get("error").is_some() {
-            ended = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(ended, "the actor of t1 did not end after its session");
     let drawing = json!({"surface": "t1", "root": "/project", "body": {"image": {"drawing": {"name": "view", "generation": 3, "drawing": false, "hidden": true}}}});
     service
         .to_serve
@@ -1775,7 +1765,7 @@ async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_a
         {
             break;
         }
-        if value["surface"] == "t1" {
+        if value["surface"] == "t1" && value["body"]["event"] != "session.ended" {
             answers.push(value);
         }
     }
@@ -1784,30 +1774,10 @@ async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_a
         Vec::<Value>::new(),
         "the drawing state of the ended surface was answered"
     );
-    events.flush(REPLY_TIMEOUT).expect("flush the events");
-    let recorded: Vec<Value> = std::fs::read_dir(&logs)
-        .expect("read the folder of the events")
-        .flatten()
-        .filter(|file| {
-            file.path()
-                .extension()
-                .is_some_and(|extension| extension == "jsonl")
-        })
-        .flat_map(|file| {
-            std::fs::read_to_string(file.path())
-                .expect("read a file of the events")
-                .lines()
-                .map(|line| serde_json::from_str::<Value>(line).expect("an event line is JSON"))
-                .collect::<Vec<_>>()
-        })
-        .filter(|event| event["event"] == "sidecar.vt.drawing.ended")
-        .map(|event| json!({"surface": event["surface"], "fields": event["fields"]}))
-        .collect();
-    assert_eq!(
-        recorded,
-        vec![
-            json!({"surface": "t1", "fields": {"name": "view", "generation": 3, "drawing": false, "hidden": true}})
-        ]
+    let screen = service.screen_text("t1").await;
+    assert!(
+        screen.lines().count() > 0,
+        "the ended surface answers its screen"
     );
 }
 
