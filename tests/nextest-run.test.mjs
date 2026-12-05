@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,5 +89,29 @@ test("the runner passes an output of any size and ends with the status of Cargo 
   assert.equal(result.status, 0, `runner exited with ${result.status}, signal ${result.signal}`);
   assert.equal(result.stdout.split("\n").filter(Boolean).length, 40000);
   assert.ok(result.stderr.endsWith("last line\n"), result.stderr.slice(-200));
+});
+
+// A failed run of the runner leaves both of its streams whole in a folder of target/test-runs, whose path the failure names, so
+// the cause of a failure that the message of the test cuts stays readable after the run (S318).
+test("a failed run of the runner leaves its whole output in the test runs folder (S318)", { timeout: 30000 }, async (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "nextest-run-kept-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const cargo = path.join(folder, "cargo");
+  writeFileSync(cargo, [
+    "#!/bin/sh",
+    `awk 'BEGIN { for (i = 1; i <= 20000; i++) { printf "out %055d\\n", i; printf "err %055d\\n", i > "/dev/stderr" } }'`,
+    "exit 3",
+    "",
+  ].join("\n"));
+  chmodSync(cargo, 0o755);
+  const result = await runRunner(t, ["--workspace"], { ...process.env, PATH: `${folder}:${process.env.PATH}` });
+  assert.equal(result.status, 3);
+  const kept = keepOutput(result, "kept-output-test");
+  t.after(() => rmSync(kept, { recursive: true, force: true }));
+  assert.ok(kept.startsWith(path.join(root, "target", "test-runs")), kept);
+  assert.equal(readFileSync(path.join(kept, "stdout.txt"), "utf8"), result.stdout);
+  assert.equal(readFileSync(path.join(kept, "stderr.txt"), "utf8"), result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(kept, "result.json"), "utf8")),
+    { status: 3, signal: null, elapsed_ms: result.elapsed_ms, stdout_bytes: Buffer.byteLength(result.stdout), stderr_bytes: Buffer.byteLength(result.stderr) });
 });
 

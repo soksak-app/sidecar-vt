@@ -1,0 +1,89 @@
+// The node tests of make test leave every event of their run in a file, so a run that ends before the human reporter prints its
+// failures still names their cause (S318).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const reporter = path.join(root, "scripts", "node-test-events.mjs");
+
+/** Runs node --test on `files` with the human reporter and the event reporter, and resolves to the events of the run. */
+function runWithEvents(t, folder, files) {
+  const events = path.join(folder, "events.jsonl");
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      "--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
+      `--test-reporter=${reporter}`, `--test-reporter-destination=${events}`, ...files,
+    ], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], signal: t.signal });
+    const output = [];
+    child.stdout.on("data", (chunk) => output.push(chunk));
+    child.stderr.on("data", (chunk) => output.push(chunk));
+    child.on("error", (error) => {
+      if (error.name !== "AbortError") reject(error);
+    });
+    child.on("close", (status) => {
+      let lines = [];
+      try {
+        lines = readFileSync(events, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+      } catch (error) {
+        reject(new Error(`the run wrote no events (status ${status}): ${error.message}\n${Buffer.concat(output)}`));
+        return;
+      }
+      resolve(lines);
+    });
+  });
+}
+
+test("a test file that a signal ends leaves the signal and its last output in the events (S318)", { timeout: 30000 }, async (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "node-test-events-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(path.join(folder, "ended.mjs"), [
+    'import test from "node:test";',
+    'test("first", () => {});',
+    'test("ended", () => { process.stderr.write("the last output\\n"); process.kill(process.pid, "SIGTERM"); return new Promise((resolve) => setTimeout(resolve, 5000)); });',
+    'test("after", () => {});',
+    "",
+  ].join("\n"));
+  const events = await runWithEvents(t, folder, ["ended.mjs"]);
+  const file = path.join(folder, "ended.mjs");
+  const output = events.find((event) => event.type === "test:stderr" && event.file === file);
+  assert.equal(output?.message, "the last output\n", JSON.stringify(events));
+  const failed = events.find((event) => event.type === "test:fail" && event.file === file && event.nesting === 0);
+  assert.equal(failed?.error?.signal, "SIGTERM", JSON.stringify(events));
+  assert.ok(events.indexOf(output) < events.indexOf(failed), "the output comes before the end of the file");
+  assert.ok(events.every((event) => typeof event.at === "string"), "every event has its time");
+});
+
+test("a failed test leaves its error with its cause in the events (S318)", { timeout: 30000 }, async (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "node-test-events-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(path.join(folder, "failed.mjs"), [
+    'import test from "node:test";',
+    'import assert from "node:assert/strict";',
+    'test("passed", () => {});',
+    'test("failed", () => { assert.equal(1, 2, "one is not two"); });',
+    "",
+  ].join("\n"));
+  const events = await runWithEvents(t, folder, ["failed.mjs"]);
+  const passed = events.find((event) => event.type === "test:pass" && event.name === "passed");
+  const failed = events.find((event) => event.type === "test:fail" && event.name === "failed");
+  assert.ok(passed, JSON.stringify(events));
+  assert.equal(failed?.error?.cause?.message, "one is not two", JSON.stringify(events));
+  assert.equal(typeof failed?.duration_ms, "number");
+});
+
+test("make test writes the events of its node tests into a file of the test runs folder (S318)", { timeout: 30000 }, () => {
+  const env = { ...process.env };
+  delete env.MAKEFLAGS;
+  delete env.CARGO_TARGET_DIR;
+  const result = spawnSync("make", ["-n", "--no-print-directory", "test"], { cwd: root, encoding: "utf8", timeout: 25000, env });
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stdout.split("\n").find((command) => /node --test\b.* tests\/$/.test(command));
+  assert.ok(line, `make test runs no node test of tests/: ${result.stdout}`);
+  assert.match(line, /--test-reporter=spec --test-reporter-destination=stdout/);
+  assert.match(line, /--test-reporter=\.\/scripts\/node-test-events\.mjs --test-reporter-destination=target\/test-runs\/node-events-\S+\.jsonl/);
+});
