@@ -37,6 +37,7 @@ fn every_queued_flush_receives_its_own_acknowledgement() {
             Arc::new(AtomicUsize::new(0)),
             Arc::new(Loss::new()),
             Duration::from_secs(1),
+            Arc::new(AtomicU64::new(0)),
         );
     });
     let first_result = first_reply.recv_timeout(Duration::from_secs(2));

@@ -363,6 +363,8 @@ pub struct EventLog {
     /// The stop of the watch of the policy file; it runs before the writer ends.
     policy_watch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     writer: Mutex<Option<JoinHandle<()>>>,
+    /// The number of times the writer thread returned from a wait for the queue.
+    writer_wakes: Arc<AtomicU64>,
     /// Test-only: the number of times drop joined the writer thread.
     #[cfg(feature = "fault-injection")]
     joins: Arc<AtomicUsize>,
@@ -450,7 +452,9 @@ impl EventLog {
         output
             .start()
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        let writer_wakes = Arc::new(AtomicU64::new(0));
         let writer = {
+            let writer_wakes = Arc::clone(&writer_wakes);
             let queued_bytes = Arc::clone(&queued_bytes);
             let queued_events = Arc::clone(&queued_events);
             let loss = Arc::clone(&loss);
@@ -465,6 +469,7 @@ impl EventLog {
                         queued_events,
                         loss,
                         interval,
+                        writer_wakes,
                     )
                 })
                 .map_err(|e| format!("event writer thread: {e}"))?
@@ -482,6 +487,7 @@ impl EventLog {
             trace_dir: options.trace_dir.clone(),
             policy_watch: Mutex::new(policy_watch),
             writer: Mutex::new(Some(writer)),
+            writer_wakes,
             #[cfg(feature = "fault-injection")]
             joins: Arc::new(AtomicUsize::new(0)),
         })
@@ -496,6 +502,12 @@ impl EventLog {
     /// Whether the policy stores the events of `class` at `level`, without counting a refusal.
     pub fn enabled(&self, class: Class, level: Level) -> bool {
         self.gate.enabled(class, level)
+    }
+
+    /// The number of times the writer thread returned from a wait for its queue: a message, the end of a batch interval
+    /// or the close of the queue.
+    pub fn writer_wakes(&self) -> u64 {
+        self.writer_wakes.load(Ordering::Relaxed)
     }
 
     /// The file this writer writes.
@@ -1281,6 +1293,7 @@ fn write_loop(
     queued_events: Arc<AtomicUsize>,
     loss: Arc<Loss>,
     interval: Duration,
+    wakes: Arc<AtomicU64>,
 ) {
     out.start_policy();
     let record_loss = |out: &mut Output| {
@@ -1304,7 +1317,9 @@ fn write_loop(
             flushed = Instant::now();
         }
         let wait = interval.saturating_sub(flushed.elapsed());
-        let message = match receiver.recv_timeout(wait) {
+        let received = receiver.recv_timeout(wait);
+        wakes.fetch_add(1, Ordering::Relaxed);
+        let message = match received {
             Ok(message) => message,
             Err(RecvTimeoutError::Timeout) => {
                 record_loss(&mut out);
@@ -1492,3 +1507,7 @@ mod flush_boundary_test;
 #[cfg(test)]
 #[path = "../tests/events/file_start_test.rs"]
 mod file_start_test;
+
+#[cfg(test)]
+#[path = "../tests/events/writer_wake_test.rs"]
+mod writer_wake_test;
