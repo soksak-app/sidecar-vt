@@ -385,6 +385,31 @@ async fn a_scroll_read_paced_by_the_draws_reads_a_program_that_draws_late() {
     sidecar.type_text("q").await;
 }
 
+/// A program that draws each step in two parts, the second 0.2 s after the first, is read at the end of its draw: the program on
+/// the alternate screen draws `dra` and then `wn` after the scroll, and `rea` and then `dy` after the restore. A gap inside one
+/// redraw is longer than the ticks of the test, which come at once: less under load leaves gaps of several milliseconds between the
+/// outputs of one scroll.
+#[tokio::test]
+async fn a_scroll_read_reads_a_program_that_draws_each_step_in_parts() {
+    let mut sidecar = Sidecar::start();
+    sidecar
+        .open_program(concat!(
+            "stty raw -echo; printf '\\033[?1049h\\033[H%s%s' rea dy; ",
+            "dd bs=3 count=1 >/dev/null 2>&1; printf '\\033[H\\033[2K%s' dra; sleep 0.2; printf '%s' wn; ",
+            "dd bs=3 count=1 >/dev/null 2>&1; printf '\\033[H\\033[2K%s' rea; sleep 0.2; printf '%s' dy; dd bs=1 count=1 >/dev/null 2>&1"
+        ))
+        .await;
+    sidecar
+        .screen_until(|rows| rows.first().is_some_and(|row| row == "ready"))
+        .await;
+    let read = sidecar.scroll_read_after_draws(1).await;
+    let body = &read["body"];
+    assert_eq!(body["route"], "alternate_scroll", "{read}");
+    assert_eq!(body["text"][0], "drawn", "{read}");
+    assert_eq!(body["restored"], true, "{read}");
+    sidecar.type_text("q").await;
+}
+
 /// Input of the person to the session during a read ends the read with an error that names the input, and the input runs.
 #[tokio::test]
 async fn input_of_the_person_during_a_scroll_read_refuses_the_read() {
