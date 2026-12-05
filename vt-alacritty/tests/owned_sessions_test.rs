@@ -2154,3 +2154,228 @@ async fn no_record_holds_a_value_of_the_env_of_an_open() {
     }
     assert!(records > 0, "the policy stored no record");
 }
+
+impl Service {
+    /// Sends a `watch` of `session` with `enabled` from `owner` and returns the reply body.
+    async fn watch(&mut self, owner: &str, cid: &str, session: &str, enabled: Value) -> Value {
+        self.send(
+            owner,
+            cid,
+            json!({"operation": "watch", "session": session, "enabled": enabled}),
+        )
+        .await;
+        self.reply(cid).await
+    }
+
+    /// Sends one owned-session body and returns its reply body with every line that arrived before it.
+    async fn reply_after(&mut self, surface: &str, cid: &str, body: Value) -> (Value, Vec<Value>) {
+        self.send(surface, cid, body).await;
+        let mut before = Vec::new();
+        loop {
+            let line = tokio::time::timeout(REPLY_TIMEOUT, self.lines.next_line())
+                .await
+                .unwrap_or_else(|_| panic!("no reply to {cid} within {REPLY_TIMEOUT:?}"))
+                .expect("read a line of the service")
+                .expect("the service closed its output");
+            let value: Value = serde_json::from_str(&line).expect("the service writes JSON lines");
+            if value["cids"]
+                .as_array()
+                .is_some_and(|cids| cids.iter().any(|c| c == cid))
+            {
+                return (value["body"].clone(), before);
+            }
+            before.push(value);
+        }
+    }
+
+    /// Reads the owned session until its rows contain `text`, and returns every line that arrived before the read that
+    /// showed it. The task of the session sends its events before it answers a later read, so an event of the output that the
+    /// read shows is among these lines.
+    async fn lines_until_shown(&mut self, owner: &str, session: &str, text: &str) -> Vec<Value> {
+        let mut lines = Vec::new();
+        for attempt in 0..50 {
+            let cid = format!("shown{attempt}");
+            let (body, before) = self
+                .reply_after(
+                    owner,
+                    &cid,
+                    json!({"operation": "read", "session": session}),
+                )
+                .await;
+            lines.extend(before);
+            if body["rows"].as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.as_str().is_some_and(|row| row.contains(text)))
+            }) {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the session never showed {text}");
+    }
+}
+
+/// The `session.screen` events of `session` among `lines`.
+fn screen_events<'a>(lines: &'a [Value], session: &str) -> Vec<&'a Value> {
+    lines
+        .iter()
+        .filter(|line| {
+            line["body"]["event"] == "session.screen" && line["body"]["session"] == session
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn watch_answers_the_session_and_the_value_it_set() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service.open_session("o1", "c1", cat_params()).await;
+    let expected = json!({"session": session, "watching": true});
+    assert_eq!(
+        service.watch("o1", "w1", &session, json!(true)).await,
+        expected
+    );
+    // The value that the session already has changes nothing and answers the same reply.
+    assert_eq!(
+        service.watch("o1", "w2", &session, json!(true)).await,
+        expected
+    );
+    assert_eq!(
+        service.watch("o1", "w3", &session, json!(false)).await,
+        json!({"session": session, "watching": false})
+    );
+}
+
+#[tokio::test]
+async fn watch_refuses_an_unknown_session_another_owner_and_a_value_that_is_not_boolean() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service.open_session("o1", "c1", cat_params()).await;
+    assert_eq!(
+        service.watch("o1", "w1", "missing", json!(true)).await["error"],
+        "session missing is not open"
+    );
+    assert_eq!(
+        service.watch("o2", "w2", &session, json!(true)).await["error"],
+        format!("surface o2 does not own session {session}")
+    );
+    assert_eq!(
+        service.watch("o1", "w3", &session, json!("yes")).await["error"],
+        "watch requires boolean enabled"
+    );
+}
+
+#[tokio::test]
+async fn a_watched_session_states_each_output_to_its_owner() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service
+        .open_session("o1", "c1", shell_params("printf READY; exec cat"))
+        .await;
+    service.lines_until_shown("o1", &session, "READY").await;
+    service.watch("o1", "w1", &session, json!(true)).await;
+    service
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "watched-output"}),
+        )
+        .await;
+    let lines = service
+        .lines_until_shown("o1", &session, "watched-output")
+        .await;
+    let events = screen_events(&lines, &session);
+    assert!(
+        !events.is_empty(),
+        "the output of a watched session sent no session.screen: {lines:?}"
+    );
+    assert_eq!(
+        events[0],
+        &json!({"surface": "o1", "body": {"event": "session.screen", "session": session}})
+    );
+}
+
+#[tokio::test]
+async fn a_watched_session_states_the_change_of_its_grid() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service.open_session("o1", "c1", cat_params()).await;
+    service.watch("o1", "w1", &session, json!(true)).await;
+    let (reply, _) = service
+        .reply_after(
+            "o1",
+            "r1",
+            json!({"operation": "resize", "session": session, "size": size(600.0, 300.0, 2.0)}),
+        )
+        .await;
+    assert!(reply.get("error").is_none(), "the resize failed: {reply}");
+    let event = service
+        .line_where("the session.screen of the resize", |value| {
+            value["body"]["event"] == "session.screen"
+        })
+        .await;
+    assert_eq!(
+        event,
+        json!({"surface": "o1", "body": {"event": "session.screen", "session": session}})
+    );
+}
+
+#[tokio::test]
+async fn a_session_without_a_watch_states_nothing() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service
+        .open_session("o1", "c1", shell_params("printf READY; exec cat"))
+        .await;
+    let mut lines = service.lines_until_shown("o1", &session, "READY").await;
+    service.watch("o1", "w1", &session, json!(true)).await;
+    service.watch("o1", "w2", &session, json!(false)).await;
+    service
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "released-output"}),
+        )
+        .await;
+    lines.extend(
+        service
+            .lines_until_shown("o1", &session, "released-output")
+            .await,
+    );
+    assert_eq!(
+        screen_events(&lines, &session),
+        Vec::<&Value>::new(),
+        "a session without a watch sent session.screen"
+    );
+}
+
+#[tokio::test]
+async fn the_end_of_the_connection_releases_the_watch() {
+    let registry = PersistentRegistry::new();
+    let mut first = start_service(Arc::clone(&registry), "o1");
+    let session = first
+        .open_session("o1", "c1", shell_params("printf READY; exec cat"))
+        .await;
+    first.lines_until_shown("o1", &session, "READY").await;
+    first.watch("o1", "w1", &session, json!(true)).await;
+    let Service {
+        to_serve, _task, ..
+    } = first;
+    drop(to_serve);
+    tokio::time::timeout(REPLY_TIMEOUT, _task)
+        .await
+        .expect("the first connection did not end")
+        .expect("the first connection task panicked")
+        .expect("the first connection failed");
+    let mut second = start_service(registry, "o1");
+    second
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "after-reconnect"}),
+        )
+        .await;
+    let lines = second
+        .lines_until_shown("o1", &session, "after-reconnect")
+        .await;
+    assert_eq!(
+        screen_events(&lines, &session),
+        Vec::<&Value>::new(),
+        "the watch of the ended connection sent session.screen on the new connection"
+    );
+}
