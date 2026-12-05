@@ -1482,14 +1482,17 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
     let task = tokio::spawn(async move {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
     });
+    // The lines of the output reach the test as they come, so it answers a frame request as the host does.
+    let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
     let reader = tokio::spawn(async move {
         let mut lines = BufReader::new(from_serve).lines();
-        let mut replies = Vec::new();
         while let Some(line) = lines.next_line().await.unwrap() {
-            replies.push(line);
+            if line_tx.send(line).is_err() {
+                break;
+            }
         }
-        replies
     });
+    let mut replies = Vec::new();
     // An empty input is answered by the surface task after it handled every earlier request of the
     // surface, so its reply marks the end of the step before it.
     let empty_input = b"{\"surface\":\"s1\",\"body\":{\"operation\":\"input\",\"actions\":[],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n";
@@ -1526,19 +1529,42 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
     let output_sequence = read[0]["fields"]["sequence"]
         .as_u64()
         .expect("the output has a sequence");
+    // The output waits for the tick of its frame request: the host answers the request with it, and
+    // the frame of the output is recorded before its image envelope is sent.
+    let of_output = |frame: &serde_json::Value| {
+        frame["fields"]["sequence"]
+            .as_u64()
+            .is_some_and(|sequence| sequence >= output_sequence)
+    };
+    while !events.named("sidecar.vt.frame").iter().any(of_output) {
+        let line = line_rx
+            .recv()
+            .await
+            .expect("the output of the sidecar ended before the frame of the output");
+        let message: serde_json::Value = serde_json::from_str(&line).expect("a line is JSON");
+        if let Some(want) = message["body"]["image"].get("want") {
+            let tick = serde_json::json!({"surface": message["surface"], "body": {"image": {"tick": {
+                "name": want["name"], "generation": want["generation"], "sequence": 1, "refreshRate": 120}}}});
+            to_serve
+                .write_all(format!("{tick}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        replies.push(line);
+    }
     to_serve.write_all(empty_input).await.unwrap();
     wait_events(&events, "sidecar.vt.reply", 3, input_replies).await;
     let drawn: Vec<_> = events
         .named("sidecar.vt.frame")
         .into_iter()
-        .filter(|frame| {
-            frame["fields"]["sequence"]
-                .as_u64()
-                .is_some_and(|sequence| sequence >= output_sequence)
-        })
+        .filter(|frame| of_output(frame))
         .collect();
     drop(to_serve);
-    let replies = parsed(&reader.await.unwrap());
+    reader.await.unwrap();
+    while let Some(line) = line_rx.recv().await {
+        replies.push(line);
+    }
+    let replies = parsed(&replies);
     task.await.unwrap();
     assert_eq!(
         drawn.len(),

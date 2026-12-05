@@ -9174,23 +9174,30 @@ async fn background_view_of_the_frame_that_shows_osc_11(delivery: Osc11) {
     ));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     let mut seen: Vec<serde_json::Value> = Vec::new();
-    // Every image is answered as the host does, so the next frame can draw.
+    // Every frame request is answered with its tick and every image with consumed, as the host does,
+    // so a change drawn at once and a change that waits for its tick both reach a frame. A frame
+    // request is not returned.
     async fn next(
         lines: &mut tokio::io::Lines<tokio::io::BufReader<tokio::io::DuplexStream>>,
         to_serve: &mut tokio::io::DuplexStream,
         seen: &mut Vec<serde_json::Value>,
     ) -> serde_json::Value {
-        let line = lines
-            .next_line()
-            .await
-            .expect("failed to read a sidecar line")
-            .unwrap_or_else(|| panic!("the sidecar closed its output: {seen:#?}"));
-        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-        if value["body"]["image"].is_object() {
-            acknowledge_image(to_serve, &value).await;
+        loop {
+            let line = lines
+                .next_line()
+                .await
+                .expect("failed to read a sidecar line")
+                .unwrap_or_else(|| panic!("the sidecar closed its output: {seen:#?}"));
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if answer_frame_request(to_serve, &value).await {
+                continue;
+            }
+            if value["body"]["image"].is_object() {
+                acknowledge_image(to_serve, &value).await;
+            }
+            seen.push(value.clone());
+            return value;
         }
-        seen.push(value.clone());
-        value
     }
     to_serve
         .write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
