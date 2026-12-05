@@ -1,5 +1,6 @@
 # Changelog
 
+- S301: The version is 0.0.54, so the release run publishes S298 and S300.
 - S300: A deferred owned open starts no process until its `start`, which runs the launch with the `env` of the open; `sessions` lists `deferred` and `started`; the `env` of a terminal `open` reaches its program; and the request record writes each env value as `<secret>`. Verification: Red of the deferred start, env and record tests (`Unknown operation: start`), then Green and `make test`.
 - S298: A surface whose session ended keeps its actor and its last screen until its close: a configure draws that screen with a `state` of `ended: true`, input that needs the program is answered `sessionEnded`, an `open` answers `{event: "exit"}`, `open {restart: true}` or an `attach` starts the next session in the same surface on a new engine, a reconnect attaches to it and sends `exit`, and its close closes the PTY entry of the ended session. Verification: Red of `ended_surface_test` and two owned session tests (`surface s1 has no live session: its surface actor has ended`), then Green and `make test`.
 - S297: The version is 0.0.53, so the release run publishes S296.
