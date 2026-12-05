@@ -4257,6 +4257,33 @@ async fn open_headless(
     }
 }
 
+/// Answers the open of a page that starts again on the surface of a running session, whose region the host reports as hidden,
+/// with the `session` event: such a region receives no configure until it is shown, so no `state` event answers that open, and
+/// the page holds its input and its reads of the session until a session answers. Returns false when the output is closed.
+async fn answer_hidden_reopen(
+    surface_id: &str,
+    unanswered: &mut bool,
+    image_state: &Option<ImageState>,
+    requested_image: &Option<String>,
+    hidden_image: &Option<String>,
+    session_id: &Option<String>,
+    output_tx: &OutputSink,
+) -> bool {
+    let Some(id) = session_id.as_deref() else {
+        return true;
+    };
+    if !*unanswered
+        || image_state.is_some()
+        || hidden_image.is_none()
+        || requested_image != hidden_image
+    {
+        return true;
+    }
+    *unanswered = false;
+    let response = json!({"surface": surface_id, "body": {"event": "session", "sessionId": id}});
+    output_tx.reply(response).await.is_ok()
+}
+
 /// Opens the requested session of an image that the host reports as hidden. Such an image receives
 /// no configure until it is shown and input waits for the session, so the session opens at the
 /// default grid and the configure after the showing resizes it. The event answers the page, which
@@ -4569,6 +4596,9 @@ async fn surface_task(
     // The last process list of the session that the event `processes` sent, and the kqueue that watches the members of its
     // jobs (core docs/spec/process-list.md#session-state).
     let mut processes_sent = ProcessesSent::default();
+    // Whether an open of a page that started again on the surface of a running session waits for its answer: the `state` of a
+    // configure, or the `session` event while the region is hidden (answer_hidden_reopen).
+    let mut reopen_unanswered = false;
     // The state of the alternate screen that the page of the surface holds: the last event `alternate` sent it, a page that
     // opens or attaches holds the primary screen without kept rows, and None stands for a client whose state is not known
     // (docs/spec/vt-core.md#alternate-state).
@@ -4914,6 +4944,8 @@ async fn surface_task(
                                 }
                             }
                         }
+                        // The page that opens on a surface whose session runs holds no session and no process list of it.
+                        let reopened = !restarted && session_id.is_some();
                         open_requested = true;
                         requested_image = image;
                         starts_shell = request.program.is_none();
@@ -4934,7 +4966,18 @@ async fn surface_task(
                         if !restarted {
                             alternate_sent = Some(AlternateRows::default());
                         }
+                        if reopened {
+                            reopen_unanswered = requested_image.is_some();
+                            if !answer_hidden_reopen(&surface_id, &mut reopen_unanswered, &image_state, &requested_image, &hidden_image, &session_id, &output_tx).await { return; }
+                        }
                         if session_id.is_some() && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
+                        if reopened {
+                            processes_sent = ProcessesSent::default();
+                            if let Some(sid) = session_id.as_deref()
+                                && !send_processes(&surface_id, session_port.as_ref(), sid, &mut processes_sent, &mut process_watch, &output_tx, &log).await {
+                                    return;
+                                }
+                        }
                     }
                     SurfaceCommand::MessagesRegister { folder } => {
                         let response = match messages.as_ref() {
@@ -4992,6 +5035,7 @@ async fn surface_task(
                         screen_watched = false;
                         // The host sends the drawing state of the region again to a new connection.
                         hidden_image = None;
+                        reopen_unanswered = false;
                         // PTY and VT state belong to the persistent session, and the IOSurface and
                         // the image request belong to the application instance. Discarding the
                         // previous native image and its request leaves the surface headless: the
@@ -5238,6 +5282,7 @@ async fn surface_task(
                         drawing_generation = generation;
                         drawing = next;
                         hidden_image = hidden.then(|| name.clone());
+                        if !answer_hidden_reopen(&surface_id, &mut reopen_unanswered, &image_state, &requested_image, &hidden_image, &session_id, &output_tx).await { return; }
                         if image_state.is_none() && !open_if_hidden(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, open_requested, &requested_image, &hidden_image, &requested_shell, &mut session_id, &mut engine).await {
                             return;
                         }
@@ -5347,6 +5392,8 @@ async fn surface_task(
                             continue;
                         }
                         image_state = Some(new_state);
+                        // The state that the configure sends answers an open that waited.
+                        reopen_unanswered = false;
                         image_owner_revision = image_owner_revision.saturating_add(1);
                         // A configured image draws the session again, also after a detach made
                         // the surface headless.

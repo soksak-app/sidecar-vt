@@ -227,17 +227,10 @@ async fn the_open_of_a_hidden_surface_whose_session_runs_answers_its_session() {
         Some((json!("session"), json!(session))),
         "the open of the hidden surface answers with its running session: {reopened:?}"
     );
-    let processes = reopened
-        .iter()
-        .find(|body| body["event"] == "processes")
-        .unwrap_or_else(|| {
-            panic!("the open sends the process list to the page that holds none: {reopened:?}")
-        });
+    // The program of the session may still write the recording or wait already, so the list names either as its foreground.
     assert!(
-        processes["foreground"]["command"]
-            .as_str()
-            .is_some_and(|command| command.ends_with("sleep")),
-        "the foreground program of the session is its wait: {processes}"
+        reopened.iter().any(waits),
+        "the open sends the process list with the foreground program to the page that holds none: {reopened:?}"
     );
     let current = reopened.last().expect("the read reply was read");
     assert!(
