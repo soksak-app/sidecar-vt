@@ -51,6 +51,17 @@ The service follows the shared event-log contract. Its 100 ms batch interval bou
 
 The service records a stall of its runtime as the shared event-log contract defines it, and a runtime whose workers all wait for an event cannot be stalled. The park hooks of the runtime count the workers that run. While one runs, the watch thread asks a task of the runtime for a heartbeat every 250 ms and compares the last heartbeat with the clock 250 ms later. When every worker waits, the watch blocks without a time limit until a worker runs again and sends no heartbeat request, unless a stall is open: then it keeps the beat until a heartbeat states the end. The start and the end of a wait of every worker count as heartbeats, so the time of a wait is no lateness, and a stall that ends in a wait ends at the start of that wait.
 
+## Timers
+
+A timer wakes the service without an event, so every timer of the product sources states why no event can take its place. A timer is a wait with a time limit (`recv_timeout`, `wait_timeout*`, `park_timeout`, `tokio::time::timeout`), a sleep (`thread::sleep`, `tokio::time::sleep` and `sleep_until`), a periodic tick (`tokio::time::interval`), a native timer (`dispatch_after`, a dispatch timer source, `NSTimer`, a run loop timer, `sleep`, `usleep`, `nanosleep`), or a loop whose condition reads a clock (the condition of a `while`, and of a three-part `for` in the native sources); a clock read in the body of a loop or in a comparison outside a loop condition is not a timer. The reason opens a comment on the line of the timer or in the comment lines directly above it, in one of four forms, with at least ten characters after the colon:
+
+- `timer after <event>: <reason>`: the timer gathers or defers the work that follows the named event.
+- `timer bound <event>: <reason>`: the timer bounds the wait for the named event, which may never come.
+- `timer clock <event>: <reason>`: the passing of time is itself the input, and the reason names what it gives.
+- `timer port: <reason>`: the function arms the timer of its caller, and each call states its own reason.
+
+A comment that opens as a reason in another form fails, so a malformed reason is never taken for prose. A wait that fits none of these forms is a poll, which waits for its event instead. `node scripts/check-timers.mjs`, which `make test` runs through its node test, reads the tracked Rust, Objective-C and C files of `vt-core/src` and `vt-alacritty/src`, leaves out the items under `#[cfg(test)]`, string literals and comments, and fails on a timer without a reason. These are the forms of the timer reasons of the soksak core and of the terminal plugin.
+
 ## Persistent terminal service
 
 The sections below are the terminal service contract that this repository holds. The service itself is defined by [persistent services](https://github.com/soksak-app/core/blob/main/docs/spec/persistent-services.md); the other core specifications that these sections name are referred to by their names only.

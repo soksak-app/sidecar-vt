@@ -216,6 +216,7 @@ impl Session {
     ) -> MutexGuard<'a, SessionChild> {
         match self
             .child_reaped
+            // timer port: the caller states the reason of the limit of its wait for the reaper.
             .wait_timeout_while(child, limit, |child| child.reaped.is_none())
         {
             Ok((child, _)) => child,
@@ -680,8 +681,8 @@ impl PtyService {
                     }
                 }
             };
-            // A program that ignores SIGHUP produces no event, so this wait has a time limit. A shell
-            // passes the hangup to its jobs while its terminal is open.
+            // timer bound child exit: a program that ignores SIGHUP produces no event, so this wait has a time limit. A
+            // shell passes the hangup to its jobs while its terminal is open.
             drop(
                 session
                     .wait_reaped_for(session.recover(&session.child, "child"), CLOSE_HANGUP_WAIT),

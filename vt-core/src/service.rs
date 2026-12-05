@@ -247,6 +247,7 @@ async fn authenticate(
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
+    // timer bound client hello: a client that connects and sends no hello gives no event, so its connection ends after five seconds.
     timeout(Duration::from_secs(5), reader.read_line(&mut line))
         .await
         .map_err(|_| "hello timeout".to_string())?

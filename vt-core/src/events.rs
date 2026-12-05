@@ -703,6 +703,7 @@ impl EventLog {
         self.sender
             .try_send(Message::Flush(done))
             .map_err(|e| format!("the event writer did not take the flush request: {e}"))?;
+        // timer bound flush answer: a writer that stopped never answers the flush, and the end of the process must not wait for it.
         wait.recv_timeout(deadline)
             .map_err(|_| format!("the event writer did not flush within {deadline:?}"))
     }
@@ -1390,6 +1391,7 @@ fn write_loop(
             due = sleep(&out);
         }
         let received = match due {
+            // timer after first message: the batch interval gathers the events that follow the first one into one write and bounds the age of a pending batch.
             Some(at) => receiver.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };

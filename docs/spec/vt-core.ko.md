@@ -51,6 +51,17 @@ Service는 공통 event-log contract를 따른다. 100 ms batch interval은 이�
 
 Service는 공통 event-log contract가 정한 대로 runtime의 stall을 기록하며, 모든 worker가 이벤트를 기다리는 runtime은 stall될 수 없다. Runtime의 park hook이 실행 중인 worker를 센다. 하나라도 실행 중이면 watch thread는 250 ms마다 runtime의 task에 heartbeat를 요청하고, 250 ms 뒤 마지막 heartbeat를 시계와 비교한다. 모든 worker가 기다리면 watch는 worker가 다시 실행될 때까지 시간 제한 없이 막히고 heartbeat 요청을 보내지 않는다. 다만 열린 stall이 있으면 heartbeat가 그 끝을 알릴 때까지 박자를 유지한다. 모든 worker의 대기의 시작과 끝은 heartbeat로 세므로 대기 시간은 지연이 아니며, 대기로 끝나는 stall은 그 대기의 시작에서 끝난다.
 
+## Timers
+
+Timer는 이벤트 없이 service를 깨우므로, 제품 소스의 모든 timer는 왜 이벤트가 그 자리를 대신할 수 없는지 밝힌다. Timer는 시간 제한이 있는 대기(`recv_timeout`, `wait_timeout*`, `park_timeout`, `tokio::time::timeout`), sleep(`thread::sleep`, `tokio::time::sleep`과 `sleep_until`), 주기 tick(`tokio::time::interval`), native timer(`dispatch_after`, dispatch timer source, `NSTimer`, run loop timer, `sleep`, `usleep`, `nanosleep`), 또는 조건이 시계를 읽는 반복문(`while`의 조건, native 소스에서는 세 부분 `for`의 조건)이다. 반복문 본문이나 반복문 조건 밖의 비교에서 시계를 읽는 것은 timer가 아니다. 이유는 timer의 줄이나 바로 위의 주석 줄들에서 주석을 여는 네 형식 중 하나이며, 콜론 뒤에 열 글자 이상이 온다:
+
+- `timer after <event>: <reason>`: 이름 붙인 이벤트 뒤의 일을 모으거나 미룬다.
+- `timer bound <event>: <reason>`: 오지 않을 수도 있는 이름 붙인 이벤트의 대기를 제한한다.
+- `timer clock <event>: <reason>`: 시간의 흐름 자체가 입력이며, 이유는 그것이 주는 것을 밝힌다.
+- `timer port: <reason>`: 함수가 호출자의 timer를 걸고, 각 호출이 자기 이유를 밝힌다.
+
+다른 형식으로 이유를 여는 주석은 실패하므로 잘못된 이유가 일반 문장으로 취급되지 않는다. 어느 형식에도 맞지 않는 대기는 polling이며, 그것은 자기 이벤트를 기다리도록 고친다. `make test`가 node test로 실행하는 `node scripts/check-timers.mjs`는 `vt-core/src`와 `vt-alacritty/src`의 추적되는 Rust, Objective-C, C 파일을 읽고, `#[cfg(test)]` 아래 항목과 문자열 리터럴과 주석은 빼며, 이유 없는 timer에서 실패한다. 이 형식은 soksak core와 terminal plugin의 timer 이유 형식과 같다.
+
 ## 영속 터미널 서비스
 
 아래 절은 이 저장소가 가진 터미널 서비스 계약이다. 서비스 자체는 [영속 서비스](https://github.com/soksak-app/core/blob/main/docs/spec/persistent-services.ko.md)가 정의하며, 이 절들이 이름만 드는 다른 core 명세는 이름으로만 가리킨다.

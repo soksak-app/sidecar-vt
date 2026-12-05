@@ -322,6 +322,7 @@ async fn watch_requests(
                 Some(request) => waiting.push_back(request),
                 None => return,
             },
+            // timer bound request end: a request that does not end gives no event, so the watch wakes at the bound of the oldest request.
             // default: the branch is enabled only while a deadline is set, so the fallback instant is never used.
             _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
                 let Some(request) = waiting.pop_front().and_then(|request| request.upgrade()) else {
@@ -768,6 +769,7 @@ async fn close_surface_actor(
             (Err(closed), Err(joined)) => Err(format!("{closed}; {joined}")),
         }
     };
+    // timer bound actor close: a surface actor that does not end gives no event, so its close waits at most SURFACE_ACTOR_CLOSE_TIMEOUT.
     match tokio::time::timeout(SURFACE_ACTOR_CLOSE_TIMEOUT, closing).await {
         Ok(result) => result,
         Err(_) => Err(format!(
@@ -4855,6 +4857,7 @@ async fn surface_task(
             Some(result) = inputs.next_write_result(), if !inputs.pending_writes.is_empty() => {
                 if !inputs.finish_front_write(result).await { return; }
             }
+            // timer bound sync update end: a program that never ends a synchronized update gives no event, so the update ends at its deadline.
             // default: the branch is enabled only while a sync deadline is set, so the fallback instant is never used.
             _ = tokio::time::sleep_until(sync_deadline.unwrap_or_else(Instant::now)), if sync_deadline.is_some() => {
                 // The update ends at its deadline. The output that it held is then handled like the
@@ -4875,6 +4878,7 @@ async fn surface_task(
                     }
                 }
             }
+            // timer clock cursor blink: the next phase of a blinking cursor is a change that no event reports, at the interval of the cursor setting.
             // default: the branch is enabled only while a blink change is due, so the fallback instant is never used.
             _ = tokio::time::sleep_until(blink_change.unwrap_or_else(Instant::now)), if blink_change.is_some() => {
                 // The next phase of a blinking cursor is a change that no event reports, so a timer
