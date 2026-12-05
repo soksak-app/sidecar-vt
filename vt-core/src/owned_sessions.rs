@@ -77,6 +77,11 @@ type SinkCell = Arc<tokio::sync::Mutex<Option<OutputSink>>>;
 /// receives the state that the program reported only once.
 type ProgramCell = Arc<std::sync::Mutex<Option<&'static str>>>;
 
+/// The connection that registered the screen notifications of a session, shared by the entry and the task of the session
+/// (core docs/spec/persistent-services.md#owned-session-messages). The registration belongs to that connection: its end
+/// releases it, and a later connection of the owner holds none until it sends `watch` again.
+type WatchCell = Arc<std::sync::Mutex<Option<OutputSink>>>;
+
 /// The commands that the task of a session receives from the service.
 enum Control {
     /// The grid of the engine of the session: each resize of the PTY of the session sets it, so the engine wraps the output at
@@ -133,6 +138,8 @@ struct Entry {
     sink: SinkCell,
     /// The last program state of the session, which the `sessions` answer lists.
     program: ProgramCell,
+    /// The connection that watches the screen of the session, if one does.
+    watch: WatchCell,
     /// Whether the open deferred the start of the process (core docs/spec/persistent-services.md#owned-session-messages).
     deferred: bool,
     /// The launch of a deferred session that has not started, with the env of its open, which stays in memory only.
@@ -201,13 +208,15 @@ pub(crate) struct Attached {
 }
 
 /// Whether a request body is an owned-session request: an `open` with an object `session`, a `resize` or `end` with a
-/// `session`, or an `input`, `paste` or `read` with a text `session`.
+/// `session`, or an `input`, `paste`, `read` or `watch` with a text `session`.
 pub fn is_request(body: &Value) -> bool {
     match body.get("operation").and_then(Value::as_str) {
         Some("open") => body.get("session").is_some_and(Value::is_object),
         Some("resize" | "end") => body.get("session").is_some(),
         Some("start") => body.get("session").is_some_and(Value::is_string),
-        Some("input" | "paste" | "read") => body.get("session").is_some_and(Value::is_string),
+        Some("input" | "paste" | "read" | "watch") => {
+            body.get("session").is_some_and(Value::is_string)
+        }
         _ => false,
     }
 }
@@ -266,6 +275,7 @@ pub(crate) async fn answer(
         Some("input") => write_text(sessions, owner, cids, body, false, log, output).await,
         Some("paste") => write_text(sessions, owner, cids, body, true, log, output).await,
         Some("read") => read(sessions, owner, body, log).await,
+        Some("watch") => watch(sessions, owner, body, log, output).await,
         _ => Err("owned session request has no known operation".to_string()),
     };
     match result {
@@ -315,6 +325,7 @@ async fn settle(entry: &mut Entry, log: &Events) {
     entry.ended = true;
     entry.control = None;
     entry.shown_by = None;
+    release_watch(&entry.watch);
     if let Some(port) = entry.port.take()
         && let Err(error) = port.close(&entry.pty).await
     {
@@ -449,6 +460,7 @@ async fn open(
         shown_by: None,
         sink: Arc::new(tokio::sync::Mutex::new(Some(output.clone()))),
         program: Arc::default(),
+        watch: Arc::default(),
         starts_shell: request.program.is_none(),
         deferred,
         pending: None,
@@ -513,7 +525,9 @@ async fn start_entry(
             owner: entry.owner.clone(),
             sink: Arc::clone(&entry.sink),
             program: Arc::clone(&entry.program),
+            watch: Arc::clone(&entry.watch),
             starts_shell: request.program.is_none(),
+            grid: (columns, rows),
         },
     ));
     entry.pty = pty;
@@ -679,6 +693,7 @@ async fn end(
     entry.ended = true;
     entry.port = None;
     entry.shown_by = None;
+    release_watch(&entry.watch);
     // Dropping the sender ends the task of the session.
     entry.control = None;
     Ok(json!({"session": session, "ended": true}))
@@ -812,6 +827,95 @@ async fn read(
     answer
         .await
         .map_err(|_| format!("session {session} is not open"))?
+}
+
+/// Answers a `watch` of the owner: `enabled` true registers the screen notifications of the session on the connection of the
+/// request, and false releases them (core docs/spec/persistent-services.md#owned-session-messages). The reply is
+/// `{session, watching}`; a watch with the value that the session already has changes nothing.
+async fn watch(
+    sessions: &Arc<tokio::sync::Mutex<OwnedSessions>>,
+    owner: &str,
+    body: &Value,
+    log: &Events,
+    output: &OutputSink,
+) -> Result<Value, String> {
+    let session = session_member(body)?;
+    let enabled = body
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "watch requires boolean enabled".to_string())?;
+    let mut table = sessions.lock().await;
+    // A deferred session that has not started holds the registration for the task that its start begins.
+    let entry = match table.entries.get_mut(&session) {
+        Some(entry) if entry.pending.is_some() && !entry.ended => entry,
+        _ => open_entry(&mut table, &session, log).await?,
+    };
+    if entry.owner != owner {
+        return Err(format!("surface {owner} does not own session {session}"));
+    }
+    *entry.sink.lock().await = Some(output.clone());
+    let mut watch = entry
+        .watch
+        .lock()
+        // default: the registration is one value that each holder replaces whole, so a panic of another holder leaves it
+        // consistent.
+        .unwrap_or_else(|error| error.into_inner());
+    if enabled {
+        *watch = Some(output.clone());
+    } else if watch
+        .as_ref()
+        .is_some_and(|watching| watching.same_connection(output))
+    {
+        *watch = None;
+    }
+    Ok(json!({"session": session, "watching": enabled}))
+}
+
+/// Releases the screen notifications of a session.
+fn release_watch(watch: &WatchCell) {
+    // default: the registration is one value that each holder replaces whole, so a panic of another holder leaves it
+    // consistent.
+    *watch.lock().unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+/// Sends `session.screen` to the connection that watches the screen of the session, after an output that the engine applied or
+/// a change of its grid. A session without a registration prepares nothing, and a registration whose connection ended is
+/// released.
+async fn notify_screen(context: &FeedContext, log: &Events) {
+    let watching = context
+        .watch
+        .lock()
+        // default: the registration is one value that each holder replaces whole, so a panic of another holder leaves it
+        // consistent.
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let Some(watching) = watching else {
+        return;
+    };
+    if !watching.attached().await {
+        let mut watch = context
+            .watch
+            .lock()
+            // default: the registration is one value that each holder replaces whole, so a panic of another holder leaves
+            // it consistent.
+            .unwrap_or_else(|error| error.into_inner());
+        if watch
+            .as_ref()
+            .is_some_and(|current| current.same_connection(&watching))
+        {
+            *watch = None;
+        }
+        return;
+    }
+    let session = &context.session;
+    let line =
+        json!({"surface": context.owner, "body": {"event": "session.screen", "session": session}});
+    if watching.send(line.to_string()).await.is_err() {
+        log.record_error(
+            "owned session",
+            format!("session {session}: the session.screen event was not delivered"),
+        );
+    }
 }
 
 /// Attaches a surface to an open session. The surface takes the output, the grid and the input of the session; the grid is
@@ -1076,7 +1180,7 @@ async fn feed_engine(
     mut control: mpsc::UnboundedReceiver<Control>,
     exited: Arc<AtomicBool>,
     log: Events,
-    context: FeedContext,
+    mut context: FeedContext,
 ) {
     let table = Arc::clone(&context.table);
     let mut forward: Option<mpsc::Sender<DaemonEvent>> = None;
@@ -1102,6 +1206,7 @@ async fn feed_engine(
                         answer_program(&events, &context, &pty, &log).await;
                     }
                     follow_program(events, &mut program, &context, &pty, &log).await;
+                    notify_screen(&context, &log).await;
                     if let Some(sender) = &forward
                         && sender.send(DaemonEvent::Output { session_id, data }).await.is_err()
                     {
@@ -1141,7 +1246,13 @@ async fn feed_engine(
                 }
             },
             command = control.recv() => match command {
-                Some(Control::Resize(columns, rows)) => engine.resize(columns, rows),
+                Some(Control::Resize(columns, rows)) => {
+                    engine.resize(columns, rows);
+                    if context.grid != (columns, rows) {
+                        context.grid = (columns, rows);
+                        notify_screen(&context, &log).await;
+                    }
+                }
                 Some(Control::Write { text, paste, cids, reply }) => {
                     let shell_line = guard::follows_shell_line(
                         context.starts_shell,
@@ -1180,6 +1291,10 @@ async fn feed_engine(
                 }
                 Some(Control::Attach { columns, rows, forward: sender, reply }) => {
                     engine.resize(columns, rows);
+                    if context.grid != (columns, rows) {
+                        context.grid = (columns, rows);
+                        notify_screen(&context, &log).await;
+                    }
                     let result = match screen_bytes(engine.as_mut()) {
                         Ok(data) => {
                             let snapshot = DaemonEvent::Replay { session_id: pty.clone(), data };
@@ -1253,8 +1368,12 @@ struct FeedContext {
     sink: SinkCell,
     /// The last program state of the session, which the task sets before it sends `session.program`.
     program: ProgramCell,
+    /// The connection that watches the screen of the session, if one does.
+    watch: WatchCell,
     /// Whether the session started a shell rather than a program (guard::follows_shell_line).
     starts_shell: bool,
+    /// The grid of the engine of the session, `(columns, rows)`, so only a change of it states a change of the screen.
+    grid: (u16, u16),
 }
 
 /// Judges the text of an `input` or a `paste` as the input of a surface judges its own (guard.rs): on a shell line the guard

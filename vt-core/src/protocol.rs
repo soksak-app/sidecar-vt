@@ -680,6 +680,16 @@ impl OutputSink {
         self.connection.lock().await.clone()
     }
 
+    /// Whether `other` writes to the connection of this sink: both are copies of the output of one connection.
+    pub(crate) fn same_connection(&self, other: &OutputSink) -> bool {
+        Arc::ptr_eq(&self.connection, &other.connection)
+    }
+
+    /// Whether the connection of this sink has not ended.
+    pub(crate) async fn attached(&self) -> bool {
+        self.connection.lock().await.is_some()
+    }
+
     async fn replace_connection(&self, connection: Option<Connection>) {
         *self.connection.lock().await = connection;
     }
