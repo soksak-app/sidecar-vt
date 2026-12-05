@@ -9136,6 +9136,26 @@ async fn a_frame_sends_its_view_when_a_theme_changes_the_default_background() {
 // its image envelope.
 #[tokio::test]
 async fn a_frame_sends_its_view_when_osc_11_changes_the_default_background() {
+    background_view_of_the_frame_that_shows_osc_11(Osc11::Echo).await;
+}
+
+// The same output that a program prints with no input before it is drawn at the tick that answers
+// its frame request, as any change outside the input window is: the host answers the request, and
+// the view of the frame that shows the color follows.
+#[tokio::test]
+async fn a_frame_drawn_at_a_tick_sends_its_view_when_osc_11_changes_the_default_background() {
+    background_view_of_the_frame_that_shows_osc_11(Osc11::Output).await;
+}
+
+/// How the OSC 11 of the background tests reaches the engine.
+enum Osc11 {
+    /// The echo of an input, within the input window, so the change is drawn at once.
+    Echo,
+    /// Output of the session with no input, so the change waits for the tick of its frame request.
+    Output,
+}
+
+async fn background_view_of_the_frame_that_shows_osc_11(delivery: Osc11) {
     const READ: &[u8] = b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n";
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port = Arc::new(FakeSessionPort::new("osc11".to_string(), calls.clone()));
@@ -9179,11 +9199,17 @@ async fn a_frame_sends_its_view_when_osc_11_changes_the_default_background() {
         .await
         .unwrap();
     while !next(&mut lines, &mut to_serve, &mut seen).await["body"]["image"].is_object() {}
-    to_serve
-        .write_all(br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]11;#102030\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+    match delivery {
+        Osc11::Echo => to_serve
+            .write_all(br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]11;#102030\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#)
-        .await
-        .unwrap();
+            .await
+            .unwrap(),
+        Osc11::Output => port.push_event(DaemonEvent::Output {
+            session_id: "osc11".to_string(),
+            data: b"\x1b]11;#102030\x07".to_vec(),
+        }),
+    }
     // Each answer that does not show the color yet asks again: the echo of the input reaches the
     // engine on another channel than the read.
     to_serve.write_all(READ).await.unwrap();

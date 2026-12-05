@@ -1465,8 +1465,10 @@ async fn wait_events(
 // A surface that has an image keeps drawing the output of its session after an `open` without
 // `image` for it, which the background session of core sent for a terminal tab that another tab of
 // its card hid while its surface stayed mounted (core checklist item F192): the `open` is refused
-// with an error that names the surface, and the next output is drawn.
-#[tokio::test]
+// with an error that names the surface, and the next output is drawn. The output comes later than
+// the input window after the last input, so it is drawn at the tick that answers its frame request,
+// whatever the load of the machine; the clock of the test is paused, so that time passes at once.
+#[tokio::test(start_paused = true)]
 async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_output_is_drawn() {
     let events = TestEvents::new();
     let engine_factory = Arc::new(|| Box::new(TraceEngine::default()) as Box<dyn Engine>);
@@ -1510,6 +1512,7 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
         .unwrap();
     to_serve.write_all(empty_input).await.unwrap();
     wait_events(&events, "sidecar.vt.reply", 2, input_replies).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     // The output of the program after the open, and an empty input whose reply marks the end of the
     // handling of the output.
     sender
