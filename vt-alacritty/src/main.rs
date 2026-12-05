@@ -32,14 +32,22 @@ fn invalid_input(error: String) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
 }
 
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<()> {
     // The first action of the process, before any other statement and before any setup: one text record
     // (docs/spec/diagnostics.md#forms) on the standard error, which the host stores as a record of the layer sidecar, so
     // the time from the spawn of the process to its first own record is visible (S69). The record goes to the standard
     // error and not to the event file, because the file of the contract starts with log.open and the writer that writes it
     // exists only after the setup reads the arguments and the platform.
     eprintln!("{} info sidecar vt: started", text_record_time());
+    // The runtime has one worker for each processor, and its park hooks tell the stall watch when every worker waits.
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.worker_threads(workers).enable_all();
+    let activity = stall::Activity::observe(&mut builder, workers);
+    builder.build()?.block_on(serve(activity))
+}
+
+async fn serve(activity: stall::Activity) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     process_identity::set_process_display_name(env!("SOKSAK_SIDECAR_DISPLAY_NAME"))
         .map_err(invalid_input)?;
@@ -51,8 +59,13 @@ async fn main() -> std::io::Result<()> {
     let events =
         EventLog::start_service(&arguments.log_dir, trace_dir).map_err(std::io::Error::other)?;
     // A stall of the runtime is recorded with the stacks of the threads (core docs/spec/logging.md#stalls).
-    stall::watch(&events, &tokio::runtime::Handle::current(), sample_threads)
-        .map_err(std::io::Error::other)?;
+    stall::watch(
+        &events,
+        &tokio::runtime::Handle::current(),
+        &activity,
+        sample_threads,
+    )
+    .map_err(std::io::Error::other)?;
     let served = serve_persistent(&config_dir, engine_factory, events.clone())
         .await
         .map_err(std::io::Error::other);

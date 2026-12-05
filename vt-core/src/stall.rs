@@ -9,7 +9,7 @@ use crate::events::{Events, Level};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// The interval of the heartbeat and of the check.
@@ -17,15 +17,57 @@ const BEAT: Duration = Duration::from_millis(250);
 /// A heartbeat this much later than the clock is a stall.
 const STALL: Duration = Duration::from_secs(1);
 
-/// Watches `runtime`: a task of the runtime writes the heartbeat and a thread of the service records each stall, its dump
-/// and its end. `dump(path)` writes the stacks of the threads of the process into `path`.
-pub fn watch<D>(log: &Events, runtime: &tokio::runtime::Handle, dump: D) -> Result<(), String>
+/// The workers of a runtime that run, which the park hooks of the runtime count, and the number of times the watch of the
+/// runtime woke.
+#[derive(Clone)]
+pub struct Activity(Arc<ActivityState>);
+
+struct ActivityState {
+    /// The workers that run: a worker starts running, and each park and unpark of it changes the count.
+    running: AtomicUsize,
+    /// The number of times the watch thread woke to read the heartbeat.
+    wakes: AtomicU64,
+}
+
+impl Activity {
+    /// Installs the park hooks of a runtime of `workers` workers, which all start running, in `builder`.
+    pub fn observe(builder: &mut tokio::runtime::Builder, workers: usize) -> Activity {
+        let activity = Activity(Arc::new(ActivityState {
+            running: AtomicUsize::new(workers),
+            wakes: AtomicU64::new(0),
+        }));
+        let parked = activity.clone();
+        builder.on_thread_park(move || {
+            parked.0.running.fetch_sub(1, Ordering::SeqCst);
+        });
+        let unparked = activity.clone();
+        builder.on_thread_unpark(move || {
+            unparked.0.running.fetch_add(1, Ordering::SeqCst);
+        });
+        activity
+    }
+
+    /// The number of times the watch thread woke to read the heartbeat.
+    pub fn watch_wakes(&self) -> u64 {
+        self.0.wakes.load(Ordering::SeqCst)
+    }
+}
+
+/// Watches `runtime`, whose park hooks `activity` installed: a task of the runtime writes the heartbeat and a thread of the
+/// service records each stall, its dump and its end. `dump(path)` writes the stacks of the threads of the process into `path`.
+pub fn watch<D>(
+    log: &Events,
+    runtime: &tokio::runtime::Handle,
+    activity: &Activity,
+    dump: D,
+) -> Result<(), String>
 where
     D: Fn(&Path) -> Result<(), String> + Send + 'static,
 {
     let start = Instant::now();
     let beat = Arc::new(AtomicU64::new(0));
     let written = Arc::clone(&beat);
+    let activity = activity.clone();
     runtime.spawn(async move {
         let mut interval = tokio::time::interval(BEAT);
         loop {
@@ -43,6 +85,7 @@ where
         let mut stalled: Option<u64> = None;
         loop {
             std::thread::sleep(BEAT);
+            activity.0.wakes.fetch_add(1, Ordering::SeqCst);
             let now = start.elapsed().as_millis() as u64;
             let last = beat.load(Ordering::Acquire);
             let late = now.saturating_sub(last);
