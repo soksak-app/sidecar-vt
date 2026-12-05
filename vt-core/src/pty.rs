@@ -345,6 +345,18 @@ impl PtyService {
         }
     }
 
+    /// The value of the variable name in the environment that the children of the service get: the value of `with_environment`,
+    /// or the value of the process, or None when it is unset or removed.
+    pub fn variable(&self, name: &str) -> Option<String> {
+        match self.environment.iter().rev().find(|(key, _)| key == name) {
+            Some((_, value)) => value
+                .as_ref()
+                .map(|value| value.to_string_lossy().into_owned()),
+            // silent: an unset variable, or one that is not Unicode, gives the session no value to extend.
+            None => std::env::var(name).ok(),
+        }
+    }
+
     pub fn open(
         &self,
         program: &str,

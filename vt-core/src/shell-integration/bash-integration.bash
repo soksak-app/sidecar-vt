@@ -24,6 +24,19 @@ builtin unset _soksak_entry
 builtin export -n PROMPT_COMMAND
 builtin unset SOKSAK_BASH_INTEGRATION
 
+# The startup files changed PATH before this first prompt, so the browser folder of the session is first on PATH again, and
+# open of a command is the open of the session. A session without the folder keeps its PATH.
+if [[ -n ${SOKSAK_BROWSER_DIR-} && $PATH != "$SOKSAK_BROWSER_DIR" && $PATH != "$SOKSAK_BROWSER_DIR":* ]]; then
+    _soksak_path=":$PATH:"
+    while [[ $_soksak_path == *":$SOKSAK_BROWSER_DIR:"* ]]; do
+        _soksak_path=${_soksak_path/":$SOKSAK_BROWSER_DIR:"/:}
+    done
+    _soksak_path=${_soksak_path#:}
+    _soksak_path=${_soksak_path%:}
+    PATH=$SOKSAK_BROWSER_DIR${_soksak_path:+:$_soksak_path}
+    builtin unset _soksak_path
+fi
+
 _soksak_trim() {
     _soksak_trimmed=${1#"${1%%[![:space:]]*}"}
     _soksak_trimmed=${_soksak_trimmed%"${_soksak_trimmed##*[![:space:]]}"}

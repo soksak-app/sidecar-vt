@@ -10,7 +10,7 @@ use crate::program_status::{MAX_RECORDS, ProgramStatusTracker, program_state};
 use crate::protocol::{
     CursorShape, DEFAULT_FONT_SIZE, DaemonEvent, Dispatch, Engine, EngineEvent, OutputSink,
     Processes, RowScreen, SCREEN_ROWS_COUNT_MAX, SessionEnv, SessionPort, ShellRequest,
-    open_launch, parse_env, screen_text, session_resize,
+    open_launch, parse_browser, parse_env, screen_text, session_resize,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -302,6 +302,7 @@ fn launch_request(owner: &str, params: &Value) -> Result<ShellRequest, String> {
         directory,
         surface: owner.to_string(),
         env: SessionEnv::default(),
+        browser: parse_browser(params.get("browser"))?,
     })
 }
 

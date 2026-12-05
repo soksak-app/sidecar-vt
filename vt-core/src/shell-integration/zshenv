@@ -47,8 +47,17 @@ fi
         # prompt start (A) on a fresh line, and the marks of the prompt lines. A precmd hook that runs later can set the
         # prompts again, so the hook moves itself to the end of precmd_functions for the next prompt. Without
         # prompt_percent a prompt cannot hold the marks, and A alone starts the region.
+        # At the first prompt, after the startup files changed PATH, the browser folder of the session is first on PATH again,
+        # so that open of a command is the open of the session. A session without the folder keeps its PATH.
+        _soksak_browser_path() {
+            if [[ -n "${SOKSAK_BROWSER_DIR-}" && ${path[1]} != "$SOKSAK_BROWSER_DIR" ]]; then
+                path=("$SOKSAK_BROWSER_DIR" ${path:#"$SOKSAK_BROWSER_DIR"})
+            fi
+            'builtin' 'unfunction' _soksak_browser_path
+        }
         _soksak_precmd() {
             'builtin' 'local' ret=$?
+            (( ! ${+functions[_soksak_browser_path]} )) || _soksak_browser_path
             if (( ${+_soksak_running} )); then
                 'builtin' 'print' -n "\e]133;D;${ret}\a"
                 'builtin' 'unset' '_soksak_running'

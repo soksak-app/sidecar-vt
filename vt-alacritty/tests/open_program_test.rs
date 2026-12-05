@@ -517,3 +517,74 @@ async fn a_shutdown_with_a_live_session_ends_the_service_once_the_client_leaves(
         .expect("wait for the service process");
     assert!(status.success(), "the service process ends with {status}");
 }
+
+/// An open with `browser` true gives its session `BROWSER`, the script that opens an address in the window of the session, and the
+/// folder of that script first on PATH, so a program that opens an address with BROWSER or with `open` reaches it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_browser_of_an_open_gives_the_session_the_opener_of_the_window() {
+    let mut service = start_service();
+    let script = "printf '\\033]9;browser|%s|%s|%s\\007' \"$BROWSER\" \"${PATH%%:*}\" \"$SOKSAK_BROWSER_DIR\"; exec cat";
+    let open = json!({"program": "sh", "args": ["-c", script], "browser": true});
+    service.send(&open_lines(open)).await;
+    let text = notice(&service.next_answer().await);
+    let parts: Vec<&str> = text.split('|').collect();
+    assert_eq!(parts.len(), 4, "the notice of the program: {text}");
+    let folder = std::path::Path::new(parts[3]);
+    assert!(
+        folder.ends_with("browser"),
+        "SOKSAK_BROWSER_DIR names the browser folder: {text}"
+    );
+    assert_eq!(
+        parts[2], parts[3],
+        "the browser folder is first on PATH: {text}"
+    );
+    assert_eq!(
+        std::path::Path::new(parts[1]),
+        folder.join("soksak-browser"),
+        "BROWSER is the script of the folder: {text}"
+    );
+    for name in ["soksak-browser", "open"] {
+        let mode = std::fs::metadata(folder.join(name))
+            .unwrap_or_else(|error| panic!("{name} of the browser folder: {error}"))
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o700,
+            "{name} is an executable of the account only"
+        );
+    }
+    service.end().await;
+}
+
+/// An open without `browser`, or with false, gives the session no browser folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_without_the_browser_gives_no_browser_folder() {
+    for browser in [None, Some(false)] {
+        let mut service = start_service();
+        let script = "printf '\\033]9;folder-%s\\007' \"${SOKSAK_BROWSER_DIR-unset}\"; exec cat";
+        let mut open = json!({"program": "sh", "args": ["-c", script]});
+        if let Some(browser) = browser {
+            open["browser"] = json!(browser);
+        }
+        service.send(&open_lines(open)).await;
+        assert_eq!(
+            notice(&service.next_answer().await),
+            "folder-unset",
+            "browser {browser:?}"
+        );
+        service.end().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_that_is_not_a_boolean_is_refused() {
+    for value in [json!("yes"), json!(1), json!(null)] {
+        let answer = refused(json!({"program": "sh", "browser": value})).await;
+        assert_eq!(
+            answer["body"],
+            json!({"error": "invalidParams", "reason": "open browser must be a boolean"}),
+            "the refusal of browser {value}"
+        );
+    }
+}

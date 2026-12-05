@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 
 const ZSH_ENV: &str = include_str!("shell-integration/zshenv");
 const BASH_INTEGRATION: &str = include_str!("shell-integration/bash-integration.bash");
+/// The BROWSER of a session that opens addresses in the window of the session (docs/spec/vt-core.md, browser).
+const BROWSER_SCRIPT: &str = include_str!("shell-integration/soksak-browser");
+/// The open of a session, first on its PATH, that gives one address to the BROWSER of the session.
+const OPEN_SCRIPT: &str = include_str!("shell-integration/open");
 
 /// The PROMPT_COMMAND entry that bash runs at the first prompt. The script finds the same string
 /// and removes it. A DEBUG trap is not visible inside a file read with source, so the user's trap
@@ -22,7 +26,12 @@ const BASH_ENTRY: &str =
 /// another directory is used.
 fn content_hash() -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in ZSH_ENV.bytes().chain([0]).chain(BASH_INTEGRATION.bytes()) {
+    let scripts = [ZSH_ENV, BASH_INTEGRATION, BROWSER_SCRIPT, OPEN_SCRIPT];
+    for byte in scripts
+        .iter()
+        .enumerate()
+        .flat_map(|(index, script)| (index > 0).then_some(0).into_iter().chain(script.bytes()))
+    {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -73,14 +82,23 @@ fn private_directory(path: &Path) -> Result<(), String> {
 /// temporary file of its own and then renamed, so the replacement happens in one step and sessions
 /// that write it at the same time each rename their own file.
 fn write_file(path: &Path, content: &str) -> Result<(), String> {
+    write_file_with_mode(path, content, 0o600)
+}
+
+/// Writes the file as write_file does, with the permission bits mode; a file with the same contents and another mode is written
+/// again, so an executable keeps its mode.
+fn write_file_with_mode(path: &Path, content: &str, mode: u32) -> Result<(), String> {
     // silent: a file that cannot be read is written again below, and a failed write is an error.
-    if fs::read(path).ok().as_deref() == Some(content.as_bytes()) {
+    let same = fs::read(path).ok().as_deref() == Some(content.as_bytes())
+        // silent: a file whose metadata cannot be read is written again.
+        && fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o777 == mode);
+    if same {
         return Ok(());
     }
     // default: install_in names a file inside the integration directory, so the path has a parent.
     let directory = path.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o600))
+        .permissions(fs::Permissions::from_mode(mode))
         .tempfile_in(directory)
         .map_err(|error| format!("write shell integration file {}: {error}", path.display()))?;
     file.write_all(content.as_bytes())
@@ -110,7 +128,32 @@ pub fn install_in(temporary: &Path) -> Result<PathBuf, String> {
     private_directory(&zsh)?;
     write_file(&zsh.join(".zshenv"), ZSH_ENV)?;
     write_file(&root.join("bash-integration.bash"), BASH_INTEGRATION)?;
+    let browser = root.join("browser");
+    private_directory(&browser)?;
+    write_file_with_mode(&browser.join("soksak-browser"), BROWSER_SCRIPT, 0o700)?;
+    write_file_with_mode(&browser.join("open"), OPEN_SCRIPT, 0o700)?;
     Ok(root)
+}
+
+/// The variables that give a session the browser folder of the integration root (docs/spec/vt-core.md, browser): `BROWSER` names
+/// its script, `SOKSAK_BROWSER_DIR` the folder, and `PATH` starts with the folder before `path`, the PATH that the session would
+/// get otherwise.
+pub fn browser_environment(root: &Path, path: Option<&str>) -> Vec<(String, String)> {
+    let folder = root.join("browser");
+    let folder_text = folder.display().to_string();
+    let path = match path {
+        Some(path) if !path.is_empty() => format!("{folder_text}:{path}"),
+        // default: a session without PATH gets the browser folder alone.
+        _ => folder_text.clone(),
+    };
+    vec![
+        (
+            "BROWSER".to_string(),
+            folder.join("soksak-browser").display().to_string(),
+        ),
+        ("SOKSAK_BROWSER_DIR".to_string(), folder_text),
+        ("PATH".to_string(), path),
+    ]
 }
 
 /// Adds the integration environment for the shell name to command. A shell other than zsh and bash

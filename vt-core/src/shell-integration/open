@@ -1,0 +1,11 @@
+#!/bin/sh
+# The open of a session of the soksak terminal, first on its PATH. One http or https address goes to soksak-browser of this folder;
+# every other call goes to the opener of the system unchanged.
+if [ "$#" -eq 1 ]; then
+    case $1 in
+        http://* | https://*)
+            exec "${0%/*}/soksak-browser" "$1"
+            ;;
+    esac
+fi
+exec /usr/bin/open "$@"

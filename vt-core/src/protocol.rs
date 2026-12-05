@@ -1510,6 +1510,18 @@ pub struct ShellRequest {
     /// The variables of the `env` of the open, which the process of the session receives after the environment of the
     /// sidecar and before the surface variables (core docs/spec/agent-roles.md#launch-parameters).
     pub env: SessionEnv,
+    /// Whether the session gets the browser folder of the integration: `BROWSER`, `SOKSAK_BROWSER_DIR` and the folder first on
+    /// PATH (docs/spec/vt-core.md, browser).
+    pub browser: bool,
+}
+
+/// Reads the `browser` member of an open: absent is false, and a value that is not a boolean is refused.
+pub(crate) fn parse_browser(value: Option<&Value>) -> Result<bool, String> {
+    match value {
+        None => Ok(false),
+        Some(Value::Bool(browser)) => Ok(*browser),
+        Some(_) => Err("open browser must be a boolean".to_string()),
+    }
 }
 
 /// The variables of the `env` of an open. They stay in memory: no record, error or debug text holds a value, so its debug
@@ -7403,6 +7415,16 @@ where
                                         continue;
                                     }
                                 };
+                                let browser = match parse_browser(body.get("browser")) {
+                                    Ok(browser) => browser,
+                                    Err(reason) => {
+                                        let response = json!({"surface": surface_id, "body": {"error": "invalidParams", "reason": reason}});
+                                        if reply_tx.reply(response).await.is_err() {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                };
                                 let request = ShellRequest {
                                     shell,
                                     program,
@@ -7410,6 +7432,7 @@ where
                                     directory,
                                     surface: surface_id.clone(),
                                     env,
+                                    browser,
                                 };
                                 if tx
                                     .send(SurfaceCommand::Open {
@@ -8650,7 +8673,23 @@ impl SessionPort for LocalSessionPort {
             None => Launch::Shell(crate::pty::resolve_shell(&request.shell)?),
         };
         let events = self.events_tx.clone();
-        let env = request.env.clone();
+        let mut env = request.env.clone();
+        if request.browser {
+            // The browser folder comes after the variables of the open, so its PATH starts with the folder before the PATH that
+            // the open or the service gives the session.
+            let root = crate::shell_integration::install()?;
+            let path = env
+                .0
+                .iter()
+                .rev()
+                .find(|(name, _)| name == "PATH")
+                .map(|(_, value)| value.clone())
+                .or_else(|| self.service.variable("PATH"));
+            env.0.extend(crate::shell_integration::browser_environment(
+                &root,
+                path.as_deref(),
+            ));
+        }
         tokio::task::spawn_blocking(move || {
             let owner = crate::pty::ShellOwner {
                 owner: &owner,

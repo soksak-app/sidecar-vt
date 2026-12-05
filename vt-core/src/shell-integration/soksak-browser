@@ -1,0 +1,21 @@
+#!/bin/sh
+# The BROWSER of a session of the soksak terminal. One http or https address opens in a web plugin of the window of the session
+# through `sok open`; a usage error of sok, such as an invalid BROWSER_TARGET that sok names on standard error, opens nothing; any
+# other failure, and a PATH without sok, opens the address in the browser of the system. Every other call goes to the opener of the
+# system unchanged.
+if [ "$#" -eq 1 ]; then
+    case $1 in
+        http://* | https://*)
+            if command -v sok >/dev/null 2>&1; then
+                sok open "$1" >/dev/null
+                status=$?
+                if [ "$status" -eq 0 ] || [ "$status" -eq 2 ]; then
+                    exit "$status"
+                fi
+            fi
+            printf 'soksak: %s opens in the browser of the system\n' "$1" >&2
+            exec /usr/bin/open "$1"
+            ;;
+    esac
+fi
+exec /usr/bin/open "$@"
