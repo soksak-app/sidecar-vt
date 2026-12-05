@@ -211,6 +211,14 @@ impl Gate {
         allowed
     }
 
+    /// Whether an event was refused since the counts were last taken.
+    pub fn counted(&self) -> bool {
+        self.refused
+            .iter()
+            .flatten()
+            .any(|count| count.load(Ordering::Relaxed) > 0)
+    }
+
     /// Takes the counts of the refused events: the class, the level and the exact number since the earlier call.
     pub fn take_refused(&self) -> Vec<(Class, Level, u64)> {
         let mut counts = Vec::new();

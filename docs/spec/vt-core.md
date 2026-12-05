@@ -45,7 +45,7 @@ The Rust interface `protocol::screen_line(surface, body)` consumes an owned, nor
 
 ## Event writer
 
-The service follows the shared event-log contract. Its 100 ms batch interval bounds the age of a pending batch from the preceding flush; receiving another event does not restart that deadline. Errors and explicit flush requests write pending records immediately.
+The service follows the shared event-log contract. Its 100 ms batch interval bounds the age of a pending batch from the preceding flush; receiving another event does not restart that deadline. Errors and explicit flush requests write pending records immediately. A writer that holds nothing to write waits without a time limit: the next message starts a batch interval. A producer that counts an event that the policy refused, or an event that the queue refused, while the writer waits wakes it with a message in a slot of the queue reserved for requests, so the count is written at the end of that interval.
 
 ## Persistent terminal service
 

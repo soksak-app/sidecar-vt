@@ -45,7 +45,7 @@ Rust interface `protocol::screen_line(surface, body)`는 소유한 정규화 scr
 
 ## Event writer
 
-Service는 공통 event-log contract를 따른다. 100 ms batch interval은 이전 flush부터 pending batch의 대기 시간을 제한하며 다른 이벤트를 받아도 deadline을 다시 시작하지 않는다. Error 및 명시적 flush 요청은 pending 기록을 즉시 쓴다.
+Service는 공통 event-log contract를 따른다. 100 ms batch interval은 이전 flush부터 pending batch의 대기 시간을 제한하며 다른 이벤트를 받아도 deadline을 다시 시작하지 않는다. Error 및 명시적 flush 요청은 pending 기록을 즉시 쓴다. 쓸 것이 없는 writer는 시간 제한 없이 기다리며, 다음 메시지가 batch interval을 시작한다. writer가 기다리는 동안 policy가 거부한 이벤트나 queue가 거부한 이벤트를 센 생산자는 요청용으로 예약된 queue 슬롯의 메시지로 writer를 깨우므로, 그 카운트는 그 interval 끝에 쓰인다.
 
 ## 영속 터미널 서비스
 

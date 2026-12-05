@@ -9,7 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -273,14 +273,17 @@ impl Pending {
     }
 }
 
-/// What the queue carries: an event, or a request of the owner. Two slots of the queue are reserved for requests, so a
-/// flush or a stop is never refused because events filled the queue.
+/// What the queue carries: an event, or a request of the owner. Three slots of the queue are reserved for requests, so a
+/// flush, a stop or a wake is never refused because events filled the queue.
 enum Message {
     Event(Pending),
     /// Write everything that is queued, then answer.
     Flush(SyncSender<()>),
     /// Write everything that is queued, then end.
     Stop,
+    /// A producer counted a refused event while the writer slept: start a batch interval, at whose end the counts are
+    /// written.
+    Wake,
     /// The file system reported a change of the policy file: read it and put the policy in force.
     PolicyChanged,
     /// The file system events of the policy file failed with this error.
@@ -294,8 +297,47 @@ enum Message {
     },
 }
 
-/// The slots of the queue that only requests use.
-const RESERVED_FOR_REQUESTS: usize = 2;
+/// The slots of the queue that only requests use: a flush, a stop and a wake.
+const RESERVED_FOR_REQUESTS: usize = 3;
+
+/// How a producer wakes a writer that sleeps. The writer sleeps when it holds nothing to write, and an event or a request
+/// wakes it through the queue; a refused event is only a count, so the producer that counts it sends `Message::Wake`.
+struct WriterWake {
+    sender: SyncSender<Message>,
+    /// Whether the writer sleeps without a batch interval.
+    asleep: AtomicBool,
+    /// Whether a `Message::Wake` waits in the queue, which holds at most one in its reserved slot.
+    queued: AtomicBool,
+    /// The number of times the writer returned from a wait for its queue.
+    wakes: AtomicU64,
+}
+
+impl WriterWake {
+    fn new(sender: SyncSender<Message>) -> Self {
+        Self {
+            sender,
+            asleep: AtomicBool::new(false),
+            queued: AtomicBool::new(false),
+            wakes: AtomicU64::new(0),
+        }
+    }
+
+    /// Wakes the writer if it sleeps; a producer calls it after it counted. A writer that runs writes the count at the
+    /// end of its interval, so it costs that writer no wakeup.
+    fn counted(&self) {
+        // The producer counts and then reads `asleep`; the writer stores `asleep` and then reads the counts. The fences
+        // order both, so either the writer sees the count or the producer sees the writer asleep.
+        fence(Ordering::SeqCst);
+        if !self.asleep.load(Ordering::SeqCst) || !self.asleep.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if !self.queued.swap(true, Ordering::SeqCst) && self.sender.try_send(Message::Wake).is_err()
+        {
+            // silent: a full queue holds messages, which wake the writer, and a closed queue has no writer to wake.
+            self.queued.store(false, Ordering::SeqCst);
+        }
+    }
+}
 
 /// Why an event never reached the file. The writer records each reason as its own `log.dropped`.
 #[derive(Clone, Copy)]
@@ -339,6 +381,13 @@ impl Loss {
         byte_count.fetch_add(bytes, Ordering::Relaxed);
     }
 
+    /// Whether a producer counted a loss that the writer has not taken.
+    fn any(&self) -> bool {
+        self.counts
+            .iter()
+            .any(|(events, _)| events.load(Ordering::Relaxed) > 0)
+    }
+
     /// Takes the counts of one reason.
     fn take(&self, reason: Reason) -> (u64, u64) {
         let (event_count, byte_count) = &self.counts[reason as usize];
@@ -363,8 +412,7 @@ pub struct EventLog {
     /// The stop of the watch of the policy file; it runs before the writer ends.
     policy_watch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     writer: Mutex<Option<JoinHandle<()>>>,
-    /// The number of times the writer thread returned from a wait for the queue.
-    writer_wakes: Arc<AtomicU64>,
+    wake: Arc<WriterWake>,
     /// Test-only: the number of times drop joined the writer thread.
     #[cfg(feature = "fault-injection")]
     joins: Arc<AtomicUsize>,
@@ -452,9 +500,9 @@ impl EventLog {
         output
             .start()
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let writer_wakes = Arc::new(AtomicU64::new(0));
+        let wake = Arc::new(WriterWake::new(sender.clone()));
         let writer = {
-            let writer_wakes = Arc::clone(&writer_wakes);
+            let wake = Arc::clone(&wake);
             let queued_bytes = Arc::clone(&queued_bytes);
             let queued_events = Arc::clone(&queued_events);
             let loss = Arc::clone(&loss);
@@ -469,7 +517,7 @@ impl EventLog {
                         queued_events,
                         loss,
                         interval,
-                        writer_wakes,
+                        wake,
                     )
                 })
                 .map_err(|e| format!("event writer thread: {e}"))?
@@ -487,7 +535,7 @@ impl EventLog {
             trace_dir: options.trace_dir.clone(),
             policy_watch: Mutex::new(policy_watch),
             writer: Mutex::new(Some(writer)),
-            writer_wakes,
+            wake,
             #[cfg(feature = "fault-injection")]
             joins: Arc::new(AtomicUsize::new(0)),
         })
@@ -496,7 +544,11 @@ impl EventLog {
     /// Whether the policy stores the events of `class` at `level`: one atomic read, so a producer checks it before it
     /// builds fields. A refusal is counted, and the writer states the count as `log.gated`.
     pub fn gate(&self, class: Class, level: Level) -> bool {
-        self.gate.allows(class, level)
+        let allowed = self.gate.allows(class, level);
+        if !allowed {
+            self.wake.counted();
+        }
+        allowed
     }
 
     /// Whether the policy stores the events of `class` at `level`, without counting a refusal.
@@ -507,7 +559,7 @@ impl EventLog {
     /// The number of times the writer thread returned from a wait for its queue: a message, the end of a batch interval
     /// or the close of the queue.
     pub fn writer_wakes(&self) -> u64 {
-        self.writer_wakes.load(Ordering::Relaxed)
+        self.wake.wakes.load(Ordering::Relaxed)
     }
 
     /// The file this writer writes.
@@ -544,8 +596,7 @@ impl EventLog {
         fields: &T,
     ) -> bool {
         if !event.starts_with(PREFIX) {
-            self.loss
-                .add(Reason::OutsideNamespace, 1, event.len() as u64);
+            self.count_loss(Reason::OutsideNamespace, event.len());
             self.record_error(
                 "event writer",
                 format!("the event {event:?} does not start with {PREFIX:?}"),
@@ -554,19 +605,19 @@ impl EventLog {
         }
         let class = class_of(event);
         if let Some(class) = class
-            && !self.gate.allows(class, level)
+            && !self.gate(class, level)
         {
             return false;
         }
         if self.queued_events.load(Ordering::Relaxed) >= self.queue_events {
-            self.loss.add(Reason::QueueFull, 1, event.len() as u64);
+            self.count_loss(Reason::QueueFull, event.len());
             return false;
         }
         let fields = match to_raw_value(fields) {
             Ok(fields) => fields,
             Err(error) => {
                 // A value that cannot be serialized is a defect of the caller: it is counted in place of the event.
-                self.loss.add(Reason::Unserializable, 1, event.len() as u64);
+                self.count_loss(Reason::Unserializable, event.len());
                 self.record_error(
                     "event writer",
                     format!("the fields of {event} cannot be serialized: {error}"),
@@ -598,12 +649,18 @@ impl EventLog {
         })
     }
 
+    /// Counts one refused event of `bytes` for `reason`, which the writer records as `log.dropped`.
+    fn count_loss(&self, reason: Reason, bytes: usize) {
+        self.loss.add(reason, 1, bytes as u64);
+        self.wake.counted();
+    }
+
     fn enqueue(&self, mut pending: Pending) -> bool {
         let bytes = pending.fields.get().len()
             + pending.event.len()
             + pending.cids.iter().map(String::len).sum::<usize>();
         if self.queued_bytes.load(Ordering::Relaxed) + bytes > self.queue_bytes {
-            self.loss.add(Reason::QueueFull, 1, bytes as u64);
+            self.count_loss(Reason::QueueFull, bytes);
             return false;
         }
         pending.bytes = bytes;
@@ -614,7 +671,7 @@ impl EventLog {
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
                 self.queued_events.fetch_sub(1, Ordering::Relaxed);
-                self.loss.add(Reason::QueueFull, 1, bytes as u64);
+                self.count_loss(Reason::QueueFull, bytes);
                 false
             }
         }
@@ -1286,6 +1343,10 @@ fn open_log_file(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
+/// Takes the messages of the queue and writes them in batches. A batch interval starts when the writer wakes for a message
+/// and ends with the write of everything it holds; after the write the writer sleeps until the next message, because a
+/// wakeup of each interval would be the cost of an idle service. A producer that counts a refused event while the writer
+/// sleeps wakes it with `Message::Wake`.
 fn write_loop(
     mut out: Output,
     receiver: Receiver<Message>,
@@ -1293,7 +1354,7 @@ fn write_loop(
     queued_events: Arc<AtomicUsize>,
     loss: Arc<Loss>,
     interval: Duration,
-    wakes: Arc<AtomicU64>,
+    wake: Arc<WriterWake>,
 ) {
     out.start_policy();
     let record_loss = |out: &mut Output| {
@@ -1308,31 +1369,45 @@ fn write_loop(
         queued_events.fetch_sub(1, Ordering::Relaxed);
         out.push(pending);
     };
-    let mut flushed = Instant::now();
+    // Called after a write, which left nothing pending: the end of the next interval, or none while the writer sleeps.
+    let sleep = |out: &Output| -> Option<Instant> {
+        wake.asleep.store(true, Ordering::SeqCst);
+        // The writer stores `asleep` and then reads the counts; a producer counts and then reads `asleep`.
+        fence(Ordering::SeqCst);
+        if loss.any() || out.policy.gate.counted() {
+            wake.asleep.store(false, Ordering::SeqCst);
+            return Some(Instant::now() + interval);
+        }
+        None
+    };
+    // The events of the start are written at the end of the first interval.
+    let mut due = Some(Instant::now() + interval);
     loop {
-        // A busy receiver may never time out, so arrivals cannot determine the batch deadline.
-        if flushed.elapsed() >= interval {
+        // A busy receiver may never time out, so the deadline is checked before each wait.
+        if due.is_some_and(|at| Instant::now() >= at) {
             record_loss(&mut out);
             out.flush();
-            flushed = Instant::now();
+            due = sleep(&out);
         }
-        let wait = interval.saturating_sub(flushed.elapsed());
-        let received = receiver.recv_timeout(wait);
-        wakes.fetch_add(1, Ordering::Relaxed);
+        let received = match due {
+            Some(at) => receiver.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        wake.wakes.fetch_add(1, Ordering::Relaxed);
         let message = match received {
             Ok(message) => message,
-            Err(RecvTimeoutError::Timeout) => {
-                record_loss(&mut out);
-                out.flush();
-                flushed = Instant::now();
-                continue;
-            }
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
                 record_loss(&mut out);
                 out.flush();
                 return;
             }
         };
+        if due.is_none() {
+            // A message woke the writer: the interval of the batch starts now.
+            wake.asleep.store(false, Ordering::SeqCst);
+            due = Some(Instant::now() + interval);
+        }
         match message {
             Message::Event(pending) => {
                 let urgent = pending.level == Level::Error;
@@ -1340,17 +1415,19 @@ fn write_loop(
                 if urgent {
                     record_loss(&mut out);
                     out.flush();
-                    flushed = Instant::now();
+                    due = sleep(&out);
                 }
             }
+            Message::Wake => wake.queued.store(false, Ordering::SeqCst),
             Message::Flush(done) => {
                 // FIFO reception has already consumed every event preceding this marker.
                 record_loss(&mut out);
                 out.flush();
-                flushed = Instant::now();
                 if done.send(()).is_err() {
                     out.record_failure("the flush was answered after its deadline".into());
+                    out.flush();
                 }
+                due = sleep(&out);
             }
             Message::Stop => {
                 record_loss(&mut out);

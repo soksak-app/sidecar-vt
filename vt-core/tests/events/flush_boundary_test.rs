@@ -19,6 +19,7 @@ fn every_queued_flush_receives_its_own_acknowledgement() {
     );
     output.start().expect("create writer file");
     let (sender, receiver) = sync_channel(4);
+    let wake = Arc::new(WriterWake::new(sender.clone()));
     let (first, first_reply) = sync_channel(1);
     let (second, second_reply) = sync_channel(1);
     // Queue both markers before the writer starts to reproduce the drain interleaving.
@@ -37,7 +38,7 @@ fn every_queued_flush_receives_its_own_acknowledgement() {
             Arc::new(AtomicUsize::new(0)),
             Arc::new(Loss::new()),
             Duration::from_secs(1),
-            Arc::new(AtomicU64::new(0)),
+            wake,
         );
     });
     let first_result = first_reply.recv_timeout(Duration::from_secs(2));
