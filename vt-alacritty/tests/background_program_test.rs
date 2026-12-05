@@ -236,6 +236,56 @@ async fn a_surface_without_image_sends_the_program_state_of_its_session() {
     );
 }
 
+/// The background session of a hidden tab sends the activity of its session after its program state, the level that the terminal
+/// page derives for a mounted tab: claude that rests at its prompt after its turn is idle. A later open without image sends it again.
+#[tokio::test]
+async fn a_surface_without_image_sends_the_activity_of_its_session() {
+    let mut hosted = Hosted::start();
+
+    hosted.open(false).await;
+    let mut read = hosted.until(claude_rests).await;
+    // The reply of a read follows each event that the surface sent before it on the same channel.
+    hosted
+        .ask(json!({"operation": "screen.read"}), &["read-1"])
+        .await;
+    read.extend(hosted.until(|body| body["event"] == "screen").await);
+    let activities: Vec<&Value> = read
+        .iter()
+        .filter(|body| body["event"] == "activity")
+        .map(|body| &body["activity"])
+        .collect();
+    assert!(
+        activities.iter().all(|activity| activity.is_null()
+            || ["attention", "running", "failed", "idle"]
+                .contains(&activity.as_str().unwrap_or(""))),
+        "each activity is a level or null: {activities:?}"
+    );
+    assert_eq!(
+        activities.last().copied(),
+        Some(&json!("idle")),
+        "claude at rest gives idle: {read:?}"
+    );
+    let rested = read.iter().rposition(claude_rests).expect("claude rests");
+    assert!(
+        read[rested..]
+            .iter()
+            .any(|body| body["event"] == "activity"),
+        "the activity follows the program state: {read:?}"
+    );
+
+    hosted.open(false).await;
+    let reopened = hosted.until(|body| body["event"] == "activity").await;
+    assert_eq!(
+        reopened.last().expect("the activity was read")["activity"],
+        json!("idle"),
+        "the open without image of the running session sends its current activity: {reopened:?}"
+    );
+    assert!(
+        reopened.iter().any(|body| body["event"] == "program.state"),
+        "the program state comes first: {reopened:?}"
+    );
+}
+
 /// A surface whose page opened it with its image region takes the program status events and receives no program state.
 #[tokio::test]
 async fn a_surface_with_image_receives_no_program_state() {
@@ -258,6 +308,10 @@ async fn a_surface_with_image_receives_no_program_state() {
     assert!(
         !read.iter().any(|body| body["event"] == "program.state"),
         "a surface with image receives no program state: {read:?}"
+    );
+    assert!(
+        !read.iter().any(|body| body["event"] == "activity"),
+        "a surface with image receives no activity: {read:?}"
     );
 }
 
