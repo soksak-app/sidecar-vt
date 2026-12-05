@@ -154,6 +154,7 @@ fn open(shell: &str, variable: &str, directory: &Path) -> Session {
         ShellOwner {
             owner: "",
             surface: "",
+            env: &[],
         },
         shell,
         None,

@@ -2096,3 +2096,61 @@ async fn a_tab_of_a_started_deferred_session_keeps_its_last_screen_after_the_end
         "the tab keeps the last screen of the ended session: {screen:?}"
     );
 }
+
+/// The sidecar keeps the env of an open in its memory and writes no value of it to a record, also when the policy stores every
+/// class (core docs/spec/persistent-services.md#owned-session-messages).
+#[tokio::test]
+async fn no_record_holds_a_value_of_the_env_of_an_open() {
+    let folder = tempfile::tempdir().expect("create the folder of the events");
+    let policy = folder.path().join("log-policy.json");
+    std::fs::write(
+        &policy,
+        json!({"schema": 1, "classes": {"lifecycle": "debug", "input": "debug", "call": "debug", "io": "debug", "frame": "debug"}}).to_string(),
+    )
+    .expect("write the policy file");
+    let logs = folder.path().join("logs");
+    let (mut service, events) =
+        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy), None);
+    let env = json!([{"name": "SOUL_TOKEN", "value": "value-that-stays-in-memory"}]);
+    service
+        .send("o1", "c1", deferred_body("k1", cat_params(), env.clone()))
+        .await;
+    let session = service.reply("c1").await["session"]
+        .as_str()
+        .expect("the deferred open names a session")
+        .to_string();
+    service
+        .send(
+            "o1",
+            "s1",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(service.reply("s1").await, json!({"session": session}));
+    let mut open = json!({"operation": "open", "program": "/bin/cat", "env": env});
+    open["image"] = json!(null);
+    service.send("t1", "o2", open).await;
+    service
+        .send(
+            "t1",
+            "w1",
+            json!({"operation": "screen.watch", "enabled": true}),
+        )
+        .await;
+    service.reply("w1").await;
+    events.flush(REPLY_TIMEOUT).expect("flush the events");
+    let mut records = 0;
+    for file in std::fs::read_dir(&logs)
+        .expect("read the folder of the events")
+        .flatten()
+    {
+        let text = std::fs::read_to_string(file.path()).expect("read a file of the events");
+        records += text.lines().count();
+        assert!(
+            !text.contains("value-that-stays-in-memory"),
+            "a record holds the value of the env: {}",
+            file.path().display()
+        );
+    }
+    assert!(records > 0, "the policy stored no record");
+}

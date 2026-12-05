@@ -1507,6 +1507,54 @@ pub struct ShellRequest {
     /// The surface whose request opens the session. The process of the session names it in
     /// `SOKSAK_SURFACE`; an empty value means that no surface owns the process.
     pub surface: String,
+    /// The variables of the `env` of the open, which the process of the session receives after the environment of the
+    /// sidecar and before the surface variables (core docs/spec/agent-roles.md#launch-parameters).
+    pub env: SessionEnv,
+}
+
+/// The variables of the `env` of an open. They stay in memory: no record, error or debug text holds a value, so its debug
+/// text names the count only (core docs/spec/persistent-services.md#owned-session-messages).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SessionEnv(pub Vec<(String, String)>);
+
+impl std::fmt::Debug for SessionEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SessionEnv({} variables)", self.0.len())
+    }
+}
+
+/// Reads the `env` member of an open: an array of `{name, value}` objects with text members, a name that is not empty and holds
+/// no `=` or NUL, and a value without NUL. A refusal names the index and the member, never the value
+/// (core docs/spec/agent-roles.md#launch-parameters).
+pub(crate) fn parse_env(value: Option<&Value>) -> Result<SessionEnv, String> {
+    let Some(value) = value else {
+        return Ok(SessionEnv::default());
+    };
+    let items = value
+        .as_array()
+        .filter(|items| items.iter().all(Value::is_object))
+        .ok_or_else(|| "open env must be an array of {name, value} objects".to_string())?;
+    let mut env = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let (Some(name), Some(text)) = (
+            item.get("name").and_then(Value::as_str),
+            item.get("value").and_then(Value::as_str),
+        ) else {
+            return Err(format!(
+                "open env[{index}] must be an object with the text members name and value"
+            ));
+        };
+        if name.is_empty() || name.contains('=') || name.contains('\0') {
+            return Err(format!(
+                "open env[{index}].name must be a non-empty text without '=' or NUL"
+            ));
+        }
+        if text.contains('\0') {
+            return Err(format!("open env[{index}].value must not contain NUL"));
+        }
+        env.push((name.to_string(), text.to_string()));
+    }
+    Ok(SessionEnv(env))
 }
 
 #[async_trait]
@@ -6861,7 +6909,7 @@ where
         }
         let _trace = RequestTrace {
             request: Arc::clone(&request),
-            body: RequestBody::of(trimmed, parsed.is_some()),
+            body: RequestBody::of(trimmed, parsed.as_ref()),
             idle,
             owner: owner.clone(),
             connection,
@@ -7252,6 +7300,26 @@ where
                                     .get("image")
                                     .and_then(|v| v.as_str())
                                     .map(str::to_string);
+                                // The env needs a program: a shell of the terminal setting takes no variables of a caller
+                                // (core docs/spec/agent-roles.md#launch-parameters).
+                                let env = match parse_env(body.get("env")) {
+                                    Ok(env)
+                                        if !env.0.is_empty() && body.get("program").is_none() =>
+                                    {
+                                        Err("open env require program".to_string())
+                                    }
+                                    other => other,
+                                };
+                                let env = match env {
+                                    Ok(env) => env,
+                                    Err(reason) => {
+                                        let response = json!({"surface": surface_id, "body": {"error": "invalidParams", "reason": reason}});
+                                        if reply_tx.reply(response).await.is_err() {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                };
                                 let (shell, program, args) = match open_launch(&body) {
                                     Ok(launch) => launch,
                                     Err(reason) => {
@@ -7294,6 +7362,7 @@ where
                                     args,
                                     directory,
                                     surface: surface_id.clone(),
+                                    env,
                                 };
                                 if tx
                                     .send(SurfaceCommand::Open {
@@ -8287,13 +8356,51 @@ const REQUEST_BODY_BOUND: usize = 1_000_000;
 /// <bytes>}`. The text is borrowed from the line.
 enum RequestBody<'a> {
     Raw(&'a serde_json::value::RawValue),
+    /// A request whose body has `env`, with each value of it written as `<secret>`: the sidecar keeps the env of an open in its
+    /// memory only (core docs/spec/persistent-services.md#owned-session-messages).
+    Redacted(Value),
     Unparsed(&'a str),
-    Cut { head: &'a str, size: usize },
+    Cut {
+        head: &'a str,
+        size: usize,
+    },
 }
 
 impl<'a> RequestBody<'a> {
     /// `json` tells that the line parsed, so it is valid JSON text.
-    fn of(line: &'a str, json: bool) -> Self {
+    fn of(line: &'a str, parsed: Option<&Value>) -> Self {
+        if let Some(value) = parsed
+            && let Some(env) = value.get("body").and_then(|body| body.get("env"))
+        {
+            let secret = match env {
+                Value::Array(items) => Value::Array(
+                    items
+                        .iter()
+                        .map(|item| match item {
+                            Value::Object(fields) => Value::Object(
+                                fields
+                                    .iter()
+                                    .map(|(key, field)| {
+                                        let kept = if key == "name" && field.is_string() {
+                                            field.clone()
+                                        } else {
+                                            json!("<secret>")
+                                        };
+                                        (key.clone(), kept)
+                                    })
+                                    .collect(),
+                            ),
+                            _ => json!("<secret>"),
+                        })
+                        .collect(),
+                ),
+                _ => json!("<secret>"),
+            };
+            let mut redacted = value.clone();
+            redacted["body"]["env"] = secret;
+            return Self::Redacted(redacted);
+        }
+        let json = parsed.is_some();
         if line.len() > REQUEST_BODY_BOUND {
             return Self::Cut {
                 head: crate::events::head(line, crate::events::HEAD_BYTES),
@@ -8312,6 +8419,7 @@ impl Serialize for RequestBody<'_> {
         use serde::ser::SerializeMap;
         match self {
             Self::Raw(raw) => raw.serialize(serializer),
+            Self::Redacted(value) => value.serialize(serializer),
             Self::Unparsed(line) => {
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry("unparsed", line)?;
@@ -8495,10 +8603,12 @@ impl SessionPort for LocalSessionPort {
             None => Launch::Shell(crate::pty::resolve_shell(&request.shell)?),
         };
         let events = self.events_tx.clone();
+        let env = request.env.clone();
         tokio::task::spawn_blocking(move || {
             let owner = crate::pty::ShellOwner {
                 owner: &owner,
                 surface: &surface,
+                env: &env.0,
             };
             match launch {
                 Launch::Shell(shell) => {

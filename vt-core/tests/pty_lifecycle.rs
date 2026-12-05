@@ -629,6 +629,7 @@ async fn a_write_waiting_for_the_child_does_not_block_the_runtime() {
                 args: Vec::new(),
                 directory: None,
                 surface: String::new(),
+                ..Default::default()
             },
             80,
             24,
@@ -714,6 +715,7 @@ async fn a_close_ends_a_write_that_waits_for_the_child() {
                 args: Vec::new(),
                 directory: None,
                 surface: String::new(),
+                ..Default::default()
             },
             80,
             24,

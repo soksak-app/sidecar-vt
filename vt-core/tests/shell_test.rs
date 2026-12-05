@@ -63,6 +63,7 @@ async fn a_session_shell_starts_as_a_login_shell() {
     let session = service
         .open_shell(
             ShellOwner {
+                env: &[],
                 owner: "",
                 surface: "",
             },
@@ -166,6 +167,7 @@ async fn a_zsh_session_reads_the_user_startup_files_and_reports_prompt_and_comma
     let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
     let opened = service.open_shell(
         ShellOwner {
+            env: &[],
             owner: "",
             surface: "",
         },
@@ -242,6 +244,7 @@ async fn a_bash_session_stays_a_login_shell_keeps_the_user_prompt_command_and_re
     let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
     let opened = service.open_shell(
         ShellOwner {
+            env: &[],
             owner: "",
             surface: "",
         },
@@ -369,6 +372,7 @@ async fn a_bash_debug_trap_from_the_startup_files_is_kept_and_no_marks_are_repor
     let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
     let opened = service.open_shell(
         ShellOwner {
+            env: &[],
             owner: "",
             surface: "",
         },
@@ -415,6 +419,7 @@ async fn a_resize_during_bash_startup_does_not_report_a_command_at_the_first_pro
     let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
     let opened = service.open_shell(
         ShellOwner {
+            env: &[],
             owner: "",
             surface: "",
         },
@@ -459,6 +464,7 @@ fn open_marked_shell(
     let session = service
         .open_shell(
             ShellOwner {
+                env: &[],
                 owner: "",
                 surface: "",
             },
@@ -624,6 +630,7 @@ async fn a_session_starts_in_the_requested_directory() {
     let session = service
         .open_shell(
             ShellOwner {
+                env: &[],
                 owner: "",
                 surface: "",
             },
@@ -682,6 +689,7 @@ async fn reports_its_directory(shell: &str, variable: &str, files: &[(&str, &str
     let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
     let opened = service.open_shell(
         ShellOwner {
+            env: &[],
             owner: "",
             surface: "",
         },
@@ -765,6 +773,7 @@ async fn a_session_shell_names_its_surface_and_config_directory() {
     let session = service
         .open_shell(
             ShellOwner {
+                env: &[],
                 owner: "/fixture/config",
                 surface: "surf-1",
             },
@@ -804,6 +813,7 @@ async fn a_session_shell_without_a_surface_has_no_surface_variable() {
     let session = service
         .open_shell(
             ShellOwner {
+                env: &[],
                 owner: "",
                 surface: "",
             },

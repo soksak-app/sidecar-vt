@@ -9,8 +9,8 @@ use crate::platform::{Metrics, default_font, metrics_for};
 use crate::program_status::{MAX_RECORDS, ProgramStatusTracker, program_state};
 use crate::protocol::{
     CursorShape, DEFAULT_FONT_SIZE, DaemonEvent, Dispatch, Engine, EngineEvent, OutputSink,
-    Processes, RowScreen, SCREEN_ROWS_COUNT_MAX, SessionPort, ShellRequest, open_launch,
-    screen_text, session_resize,
+    Processes, RowScreen, SCREEN_ROWS_COUNT_MAX, SessionEnv, SessionPort, ShellRequest,
+    open_launch, parse_env, screen_text, session_resize,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -133,6 +133,10 @@ struct Entry {
     sink: SinkCell,
     /// The last program state of the session, which the `sessions` answer lists.
     program: ProgramCell,
+    /// Whether the open deferred the start of the process (core docs/spec/persistent-services.md#owned-session-messages).
+    deferred: bool,
+    /// The launch of a deferred session that has not started, with the env of its open, which stays in memory only.
+    pending: Option<ShellRequest>,
 }
 
 /// The owned sessions of one persistent service. Its entries outlive each connection, so a restored owner reattaches.
@@ -143,13 +147,16 @@ pub struct OwnedSessions {
 }
 
 impl OwnedSessions {
-    /// The open sessions as the entries of the `sessions` answer, `{session, surface, root, creation, size, plugin, program, params}`,
-    /// ordered by session (core docs/spec/persistent-services.md#owned-sessions). A session whose shell or program ended is not listed.
+    /// The open sessions as the entries of the `sessions` answer, `{session, surface, root, creation, size, plugin, program, params,
+    /// deferred, started}`, ordered by session (core docs/spec/persistent-services.md#owned-sessions). A deferred session that has
+    /// not started is listed with `started` false; a session whose shell or program ended is not listed.
     pub(crate) async fn list(&mut self, log: &Events) -> Vec<Value> {
         let mut listed = Vec::new();
         for (session, entry) in &mut self.entries {
             settle(entry, log).await;
+            let started = entry.pending.is_none();
             match program_ended(entry) {
+                _ if !started && !entry.ended => {}
                 Ok(true) => continue,
                 Ok(false) => {}
                 // The session is listed, because its end is not known.
@@ -172,6 +179,8 @@ impl OwnedSessions {
                     // leaves it consistent.
                     .unwrap_or_else(|error| error.into_inner()),
                 "params": entry.params,
+                "deferred": entry.deferred,
+                "started": started,
             }));
         }
         listed.sort_by(|a, b| a["session"].as_str().cmp(&b["session"].as_str()));
@@ -197,6 +206,7 @@ pub fn is_request(body: &Value) -> bool {
     match body.get("operation").and_then(Value::as_str) {
         Some("open") => body.get("session").is_some_and(Value::is_object),
         Some("resize" | "end") => body.get("session").is_some(),
+        Some("start") => body.get("session").is_some_and(Value::is_string),
         Some("input" | "paste" | "read") => body.get("session").is_some_and(Value::is_string),
         _ => false,
     }
@@ -233,6 +243,18 @@ pub(crate) async fn answer(
                 sessions,
                 request,
                 body,
+                engine_factory,
+                session_port_factory,
+                log,
+            )
+            .await
+        }
+        Some("start") => {
+            start(
+                sessions,
+                owner,
+                body,
+                output,
                 engine_factory,
                 session_port_factory,
                 log,
@@ -279,6 +301,7 @@ fn launch_request(owner: &str, params: &Value) -> Result<ShellRequest, String> {
         args,
         directory,
         surface: owner.to_string(),
+        env: SessionEnv::default(),
     })
 }
 
@@ -323,6 +346,9 @@ async fn open_entry<'a>(
         .get_mut(session)
         .ok_or_else(|| format!("session {session} is not open"))?;
     settle(entry, log).await;
+    if entry.pending.is_some() && !entry.ended {
+        return Err(format!("session {session} is not started"));
+    }
     if program_ended(entry)? {
         return Err(format!("session {session} is not open"));
     }
@@ -383,8 +409,13 @@ async fn open(
     if launch.is_object() && launch.get("program").is_none() && launch.get("shell").is_none() {
         launch["shell"] = json!("login");
     }
-    let request = launch_request(owner, &launch)?;
-    let shared = Arc::clone(sessions);
+    let mut request = launch_request(owner, &launch)?;
+    request.env = parse_env(body.get("env"))?;
+    let deferred = match body.get("deferred") {
+        None => false,
+        Some(Value::Bool(deferred)) => *deferred,
+        Some(_) => return Err("open deferred must be a boolean".to_string()),
+    };
     let mut table = sessions.lock().await;
     if let Some(session) = table
         .by_creation
@@ -396,8 +427,64 @@ async fn open(
         }
         return Ok(json!({"session": session, "creation": creation}));
     }
+    // The grid of the size is checked at the open, also for a session whose process starts later.
     let metrics = default_cell_metrics(size.scale)?;
-    let (columns, rows) = grid(size, metrics.cell_width, metrics.cell_height)?;
+    grid(size, metrics.cell_width, metrics.cell_height)?;
+    // A random identifier: a later service process never names a session with the identifier of a session of an earlier
+    // one, which a stored layout may still name (core docs/spec/persistent-services.md#owned-session-messages).
+    let session = format!("owned-{}", uuid::Uuid::new_v4());
+    let mut entry = Entry {
+        owner: owner.to_string(),
+        root,
+        creation: creation.clone(),
+        plugin,
+        params,
+        pty: String::new(),
+        size,
+        port: None,
+        control: None,
+        exited: Arc::new(AtomicBool::new(false)),
+        ended: false,
+        shown_by: None,
+        sink: Arc::new(tokio::sync::Mutex::new(Some(output.clone()))),
+        program: Arc::default(),
+        starts_shell: request.program.is_none(),
+        deferred,
+        pending: None,
+    };
+    if deferred {
+        entry.pending = Some(request);
+    } else {
+        start_entry(
+            &mut entry,
+            sessions,
+            &session,
+            &request,
+            engine_factory,
+            session_port_factory,
+            log,
+        )
+        .await?;
+    }
+    table.entries.insert(session.clone(), entry);
+    table
+        .by_creation
+        .insert((owner.to_string(), creation.clone()), session.clone());
+    Ok(json!({"session": session, "creation": creation}))
+}
+
+/// Starts the process of `entry` with `request` at the last size of the session, and the task that feeds its engine.
+async fn start_entry(
+    entry: &mut Entry,
+    sessions: &Arc<tokio::sync::Mutex<OwnedSessions>>,
+    session: &str,
+    request: &ShellRequest,
+    engine_factory: &EngineFactory,
+    session_port_factory: &SessionPortFactory,
+    log: &Events,
+) -> Result<(), String> {
+    let metrics = default_cell_metrics(entry.size.scale)?;
+    let (columns, rows) = grid(entry.size, metrics.cell_width, metrics.cell_height)?;
     let mut engine = engine_factory();
     engine.resize(columns, rows);
     engine.set_cell_metrics(
@@ -407,57 +494,81 @@ async fn open(
     let port = session_port_factory();
     let events = port.get_events().await;
     let pty = port
-        .open(&request, columns, rows)
+        .open(request, columns, rows)
         .await
         .map_err(|error| format!("open failed: {error}"))?;
     let (control_tx, control_rx) = mpsc::unbounded_channel();
-    let exited = Arc::new(AtomicBool::new(false));
-    // A random identifier: a later service process never names a session with the identifier of a session of an earlier
-    // one, which a stored layout may still name (core docs/spec/persistent-services.md#owned-session-messages).
-    let session = format!("owned-{}", uuid::Uuid::new_v4());
-    let sink: SinkCell = Arc::new(tokio::sync::Mutex::new(Some(output.clone())));
-    let program: ProgramCell = Arc::default();
     tokio::spawn(feed_engine(
         events,
         engine,
         pty.clone(),
         control_rx,
-        exited.clone(),
+        Arc::clone(&entry.exited),
         log.clone(),
         FeedContext {
-            table: shared,
+            table: Arc::clone(sessions),
             port: Arc::clone(&port),
-            session: session.clone(),
-            owner: owner.to_string(),
-            sink: Arc::clone(&sink),
-            program: Arc::clone(&program),
+            session: session.to_string(),
+            owner: entry.owner.clone(),
+            sink: Arc::clone(&entry.sink),
+            program: Arc::clone(&entry.program),
             starts_shell: request.program.is_none(),
         },
     ));
-    table.entries.insert(
-        session.clone(),
-        Entry {
-            owner: owner.to_string(),
-            root,
-            creation: creation.clone(),
-            plugin,
-            params,
-            pty,
-            size,
-            port: Some(port),
-            control: Some(control_tx),
-            exited,
-            ended: false,
-            shown_by: None,
-            sink,
-            program,
-            starts_shell: request.program.is_none(),
-        },
-    );
-    table
-        .by_creation
-        .insert((owner.to_string(), creation.clone()), session.clone());
-    Ok(json!({"session": session, "creation": creation}))
+    entry.pty = pty;
+    entry.port = Some(port);
+    entry.control = Some(control_tx);
+    entry.starts_shell = request.program.is_none();
+    Ok(())
+}
+
+/// Answers a `start` of the owner: the process of a deferred session starts with the launch and the env of its open
+/// (core docs/spec/persistent-services.md#owned-session-messages). A session that the open did not defer is refused with
+/// `session is not deferred`, and one that started with `session already started`, without a second process.
+async fn start(
+    sessions: &Arc<tokio::sync::Mutex<OwnedSessions>>,
+    owner: &str,
+    body: &Value,
+    output: &OutputSink,
+    engine_factory: &EngineFactory,
+    session_port_factory: &SessionPortFactory,
+    log: &Events,
+) -> Result<Value, String> {
+    let session = session_member(body)?;
+    let mut table = sessions.lock().await;
+    let Some(entry) = table.entries.get_mut(&session) else {
+        return Err(format!("session {session} is not open"));
+    };
+    if entry.owner != owner {
+        return Err(format!("surface {owner} does not own session {session}"));
+    }
+    settle(entry, log).await;
+    if entry.ended {
+        return Err(format!("session {session} is not open"));
+    }
+    if !entry.deferred {
+        return Err("session is not deferred".to_string());
+    }
+    let Some(request) = entry.pending.take() else {
+        return Err("session already started".to_string());
+    };
+    *entry.sink.lock().await = Some(output.clone());
+    if let Err(error) = start_entry(
+        entry,
+        sessions,
+        &session,
+        &request,
+        engine_factory,
+        session_port_factory,
+        log,
+    )
+    .await
+    {
+        // The session stays deferred, so a later start tries again with the same launch.
+        entry.pending = Some(request);
+        return Err(error);
+    }
+    Ok(json!({"session": session}))
 }
 
 async fn resize(
@@ -474,6 +585,20 @@ async fn resize(
         .cloned()
         .ok_or_else(|| "size width, height and scale must be positive numbers".to_string())?;
     let mut table = sessions.lock().await;
+    // A deferred session that has not started keeps the size, at which its start opens the process.
+    if let Some(entry) = table.entries.get_mut(&session)
+        && entry.pending.is_some()
+        && !entry.ended
+    {
+        if entry.owner != owner {
+            return Err(format!("surface {owner} does not own session {session}"));
+        }
+        let metrics = default_cell_metrics(size.scale)?;
+        grid(size, metrics.cell_width, metrics.cell_height)?;
+        *entry.sink.lock().await = Some(output.clone());
+        entry.size = size;
+        return Ok(json!({"session": session, "size": size_value}));
+    }
     let entry = open_entry(&mut table, &session, log).await?;
     if entry.owner != owner {
         return Err(format!("surface {owner} does not own session {session}"));
@@ -536,6 +661,11 @@ async fn end(
     *entry.sink.lock().await = Some(output.clone());
     settle(entry, log).await;
     if entry.ended {
+        return Ok(json!({"session": session, "ended": true}));
+    }
+    // A deferred session that has not started holds no process: its end drops the launch and its env.
+    if entry.pending.take().is_some() {
+        entry.ended = true;
         return Ok(json!({"session": session, "ended": true}));
     }
     let port = entry

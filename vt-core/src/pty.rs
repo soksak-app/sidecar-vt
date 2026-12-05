@@ -303,10 +303,12 @@ fn apply_shell_locale(command: &mut CommandBuilder, log: &Events) {
 /// The owner of a session shell: the configuration directory `owner` and the surface `surface`.
 /// An empty surface starts the shell without `SOKSAK_SURFACE`, and an empty owner keeps the value of the
 /// environment of the process (a service on standard input and output).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct ShellOwner<'a> {
     pub owner: &'a str,
     pub surface: &'a str,
+    /// The variables of the `env` of the open, set after the environment of the service and before the surface variables.
+    pub env: &'a [(String, String)],
 }
 
 impl PtyService {
@@ -375,6 +377,9 @@ impl PtyService {
     ) -> Result<String, String> {
         let mut command = CommandBuilder::new_default_prog();
         self.apply_environment(&mut command);
+        for (name, value) in owner.env {
+            command.env(name, value);
+        }
         apply_surface_environment(&mut command, owner.owner, owner.surface);
         command.env("SHELL", shell);
         crate::shell_integration::apply(shell, &mut command, &self.log)?;
@@ -396,6 +401,9 @@ impl PtyService {
     ) -> Result<String, String> {
         let mut command = CommandBuilder::new(program);
         self.apply_environment(&mut command);
+        for (name, value) in owner.env {
+            command.env(name, value);
+        }
         apply_surface_environment(&mut command, owner.owner, owner.surface);
         command.args(args);
         self.spawn_owned(owner.owner, owner.surface, command, cwd, cols, rows, events)

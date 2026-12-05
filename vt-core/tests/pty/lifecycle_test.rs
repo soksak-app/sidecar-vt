@@ -925,6 +925,7 @@ async fn a_shell_without_integration_is_recorded_when_its_session_starts() {
             ShellOwner {
                 owner: "owner",
                 surface: "",
+                env: &[],
             },
             "/bin/sh",
             None,
