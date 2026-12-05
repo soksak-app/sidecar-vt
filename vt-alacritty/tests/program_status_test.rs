@@ -1,7 +1,9 @@
 // The program status of core docs/spec/terminal-state.md#program-status through the real engine and the program status
 // tracker. Each case of the shared cases (`tests/fixtures/terminal-state-program-status.json`, the copy of core
 // `docs/spec/cases/terminal-state/program-status.json`) runs twice: with the output of each step fed in one piece, and
-// fed one byte at a time, so a case does not depend on how a read cuts the output.
+// fed one byte at a time, so a case does not depend on how a read cuts the output. The program state value of the records
+// after the steps, as a background session reports it and as an owned session reports its state, is the `program` of the
+// case: one rule for each holder of a session (core docs/spec/terminal-state.md#shared-cases).
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
@@ -10,7 +12,7 @@ mod host_output;
 
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
-use soksak_sidecar_vt_core::program_status::ProgramStatusTracker;
+use soksak_sidecar_vt_core::program_status::{ProgramStatusTracker, program_state, surface_program};
 use soksak_sidecar_vt_core::{Engine, EngineEvent};
 
 const CASES: &str = include_str!("fixtures/terminal-state-program-status.json");
@@ -19,6 +21,8 @@ const SESSION: &str = "session";
 struct Outcome {
     events: Vec<Value>,
     read: Value,
+    program: Value,
+    owned: Option<&'static str>,
     rejected: usize,
     written: Vec<String>,
 }
@@ -29,6 +33,8 @@ fn run_case(case: &Value, bytewise: bool) -> Outcome {
     let mut outcome = Outcome {
         events: Vec::new(),
         read: Value::Null,
+        program: Value::Null,
+        owned: None,
         rejected: 0,
         written: Vec::new(),
     };
@@ -69,7 +75,10 @@ fn run_case(case: &Value, bytewise: bool) -> Outcome {
             panic!("unknown step {step}");
         }
     }
-    outcome.read = tracker.current(SESSION).to_json();
+    let current = tracker.current(SESSION);
+    outcome.read = current.to_json();
+    outcome.program = surface_program(&current.records, None);
+    outcome.owned = program_state(&current.records);
     outcome
 }
 
@@ -111,6 +120,25 @@ fn shared_program_status_cases_run_through_the_engine_and_the_tracker() {
                 failures.push(format!(
                     "{name} ({label}): read {}, expected {}",
                     outcome.read, case["read"]
+                ));
+            }
+            // The cases name no process, so the value of a background session has no pid.
+            let program = &case["program"];
+            let expected_program = if program.is_null() {
+                Value::Null
+            } else {
+                json!({"state": program["state"], "pid": null, "app": program["app"]})
+            };
+            if outcome.program != expected_program {
+                failures.push(format!(
+                    "{name} ({label}): background program {}, expected {expected_program}",
+                    outcome.program
+                ));
+            }
+            if outcome.owned != program["state"].as_str() {
+                failures.push(format!(
+                    "{name} ({label}): owned session state {:?}, expected {}",
+                    outcome.owned, program["state"]
                 ));
             }
             if outcome.rejected as u64

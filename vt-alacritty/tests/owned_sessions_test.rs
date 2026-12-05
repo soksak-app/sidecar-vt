@@ -1016,6 +1016,32 @@ async fn the_program_state_of_an_owned_session_goes_to_its_owner() {
     );
 }
 
+/// The owned session reports the program state value of the one rule of its records (core docs/spec/program-state.md#value): a
+/// program that fails rests, so its error record gives idle, and records that give no state give null, which the sessions list.
+#[tokio::test]
+async fn an_owned_session_reports_idle_for_a_failure_and_null_without_a_state() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let script = "printf '\\033]7501;state=working\\007'; sleep 1; printf '\\033]7501;state=error\\007'; sleep 1; printf '\\033]7501;state=clear\\007'; exec cat";
+    let session = service.open_session("o1", "c1", shell_params(script)).await;
+    let mut states = Vec::new();
+    for _ in 0..3 {
+        let event = service
+            .line_where("a session.program event", |value| {
+                value["body"]["event"] == "session.program"
+            })
+            .await;
+        assert_eq!(event["body"]["session"], json!(session), "{event}");
+        states.push(event["body"]["state"].clone());
+    }
+    assert_eq!(states, vec![json!("working"), json!("idle"), Value::Null]);
+    let answer = service.sessions("r1").await;
+    let listed = answer["sessions"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["session"] == session))
+        .unwrap_or_else(|| panic!("the session is not listed: {answer}"));
+    assert_eq!(listed["program"], Value::Null, "{answer}");
+}
+
 #[tokio::test]
 async fn sessions_lists_the_last_program_state_of_an_owned_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");

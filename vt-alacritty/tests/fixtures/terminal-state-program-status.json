@@ -88,6 +88,10 @@
         "sequence": 3
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": "agent"
+      },
       "rejected": 0
     },
     {
@@ -155,6 +159,10 @@
         "sequence": 2
       },
       "activity": "idle",
+      "program": {
+        "state": "idle",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -206,6 +214,10 @@
         "sequence": 1
       },
       "activity": "failed",
+      "program": {
+        "state": "idle",
+        "app": "build"
+      },
       "rejected": 0
     },
     {
@@ -326,6 +338,10 @@
         "sequence": 3
       },
       "activity": "attention",
+      "program": {
+        "state": "blocked",
+        "app": "ci"
+      },
       "rejected": 0
     },
     {
@@ -584,6 +600,10 @@
         "sequence": 6
       },
       "activity": "failed",
+      "program": {
+        "state": "idle",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -658,6 +678,7 @@
         "sequence": 2
       },
       "activity": "running",
+      "program": null,
       "rejected": 0
     },
     {
@@ -776,6 +797,10 @@
         "sequence": 4
       },
       "activity": "idle",
+      "program": {
+        "state": "idle",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -840,6 +865,7 @@
         "sequence": 3
       },
       "activity": null,
+      "program": null,
       "rejected": 0
     },
     {
@@ -899,6 +925,10 @@
         "sequence": 2
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -915,6 +945,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 0,
       "written": [
         "\u001b]7501;?\u001b\\",
@@ -958,6 +989,7 @@
         "sequence": 2
       },
       "activity": null,
+      "program": null,
       "rejected": 0
     },
     {
@@ -1001,6 +1033,10 @@
         "sequence": 1
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -1044,6 +1080,10 @@
         "sequence": 1
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": null
+      },
       "rejected": 2
     },
     {
@@ -1087,6 +1127,10 @@
         "sequence": 1
       },
       "activity": "attention",
+      "program": {
+        "state": "blocked",
+        "app": null
+      },
       "rejected": 3
     },
     {
@@ -1130,6 +1174,10 @@
         "sequence": 1
       },
       "activity": "idle",
+      "program": {
+        "state": "idle",
+        "app": null
+      },
       "rejected": 2
     },
     {
@@ -1146,6 +1194,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 2
     },
     {
@@ -1162,6 +1211,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 3
     },
     {
@@ -1178,6 +1228,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 3
     },
     {
@@ -1194,6 +1245,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 1
     },
     {
@@ -1234,6 +1286,7 @@
         "sequence": 2
       },
       "activity": "running",
+      "program": null,
       "rejected": 0
     },
     {
@@ -1266,6 +1319,7 @@
         "sequence": 2
       },
       "activity": null,
+      "program": null,
       "rejected": 0
     },
     {
@@ -1325,6 +1379,10 @@
         "sequence": 2
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -1344,6 +1402,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 0
     },
     {
@@ -1360,6 +1419,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 0
     },
     {
@@ -1376,6 +1436,7 @@
         "sequence": 0
       },
       "activity": null,
+      "program": null,
       "rejected": 1
     },
     {
@@ -1423,6 +1484,7 @@
         "sequence": 2
       },
       "activity": "idle",
+      "program": null,
       "rejected": 0
     },
     {
@@ -1474,6 +1536,10 @@
         "sequence": 1
       },
       "activity": "running",
+      "program": {
+        "state": "working",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -1526,6 +1592,10 @@
         "sequence": 2
       },
       "activity": "idle",
+      "program": {
+        "state": "idle",
+        "app": null
+      },
       "rejected": 0
     },
     {
@@ -1582,6 +1652,7 @@
         "sequence": 2
       },
       "activity": "idle",
+      "program": null,
       "rejected": 0
     },
     {
@@ -1621,6 +1692,7 @@
         "sequence": 2
       },
       "activity": null,
+      "program": null,
       "rejected": 1
     },
     {
@@ -1669,10 +1741,11 @@
         "sequence": 3
       },
       "activity": "attention",
+      "program": null,
       "rejected": 0
     },
     {
-      "name": "a failed command stays failed at the next prompt",
+      "name": "a failed command gives idle at the next prompt and keeps its exit code in the state",
       "steps": [
         {
           "output": "\u001b]133;C\u0007\u001b]133;D;1\u0007\u001b]133;A\u0007"
@@ -1709,7 +1782,8 @@
         "notice": false,
         "sequence": 0
       },
-      "activity": "failed",
+      "activity": "idle",
+      "program": null,
       "rejected": 0
     },
     {
@@ -1759,6 +1833,7 @@
         "sequence": 0
       },
       "activity": "running",
+      "program": null,
       "rejected": 0
     }
   ]
