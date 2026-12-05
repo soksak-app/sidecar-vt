@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S306: 숨은 탭의 background session처럼 image가 없는 표면은 image 없는 open 때마다, 그리고 바뀔 때마다 자기 session의 program state 값을 담은 `{event: "program.state", program}`을 보내므로 core가 숨은 탭의 program을 보고한다(core F1869). 검증: `background_program_test`의 Red(`program.state` 없음, 시간 제한), 그다음 Green과 `make test`.
 - S302: scroll read와 wheel frame test는 프로그램을 대화형 셸에 입력하는 대신 `/bin/sh -c`로 실행한다. 대화형 셸의 job control은 부하에서 화면에 `sh: child setpgid … Operation not permitted`를 썼다. 프로그램은 mark 전에 raw mode를 켠다. 확인: 병렬 실행 90번 중 4번의 Red, 그다음 90번 모두의 Green과 `make test`.
 - S301: version은 0.0.54이며 release run이 S298과 S300을 게시한다.
 - S300: deferred owned open은 `start`까지 process를 시작하지 않고, `start`는 open의 `env`로 launch를 실행한다. `sessions`는 `deferred`와 `started`를 나열한다. terminal `open`의 `env`는 프로그램에 닿고, 요청 기록은 각 env 값을 `<secret>`으로 쓴다. 확인: deferred start, env, 기록 test의 Red(`Unknown operation: start`), 그다음 Green과 `make test`.

@@ -4322,6 +4322,18 @@ async fn test_headless_open_creates_one_session_before_configuration() {
         )
         .await
         .unwrap();
+    // The only line of a headless open is the program state of its session, which has no record yet
+    // (docs/spec/vt-core.md#background-program-state).
+    let program = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let program: serde_json::Value = serde_json::from_str(&program).unwrap();
+    assert_eq!(
+        program,
+        serde_json::json!({"surface": "hidden", "body": {"event": "program.state", "program": null}})
+    );
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), lines.next_line())
             .await

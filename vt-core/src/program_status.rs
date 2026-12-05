@@ -338,6 +338,28 @@ pub fn program_state(records: &[RecordView]) -> Option<&'static str> {
     }
 }
 
+/// The program state value of the session of a surface that holds no image (core docs/spec/program-state.md#value), as the
+/// terminal page reports it for a mounted tab: null when no record gives a state, else `{state, pid, app}`. `state` is
+/// `blocked` while a record is blocked, else `working` while a record works, else `idle` while a record is idle, done or
+/// error; `pid` is the process id of the foreground program, or null; `app` is the program name of the first record, in
+/// the order of the change event, that names one, or null (docs/spec/vt-core.md#background-program-state).
+pub fn surface_program(records: &[RecordView], foreground: Option<i32>) -> Value {
+    let has = |state: ProgramState| records.iter().any(|view| view.record.state == state);
+    let state = if has(ProgramState::Blocked) {
+        "blocked"
+    } else if has(ProgramState::Working) {
+        "working"
+    } else if has(ProgramState::Idle) || has(ProgramState::Done) || has(ProgramState::Error) {
+        "idle"
+    } else {
+        return Value::Null;
+    };
+    let app = records
+        .iter()
+        .find_map(|view| view.app.as_deref().filter(|app| !app.is_empty()));
+    json!({"state": state, "pid": foreground, "app": app})
+}
+
 impl RecordView {
     pub fn to_json(&self) -> Value {
         let record = &self.record;

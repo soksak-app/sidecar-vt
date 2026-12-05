@@ -4608,6 +4608,9 @@ async fn surface_task(
     // The last process list of the session that the event `processes` sent, and the kqueue that watches the members of its
     // jobs (core docs/spec/process-list.md#session-state).
     let mut processes_sent = ProcessesSent::default();
+    // The last `program.state` value that the surface sent while it held no image, or None when it sent none since the last
+    // change of its mode, so an open without image sends the current value (docs/spec/vt-core.md#background-program-state).
+    let mut program_state_sent: Option<Value> = None;
     // Whether an open of a page that started again on the surface of a running session waits for its answer: the `state` of a
     // configure, or the `session` event while the region is hidden (answer_hidden_reopen).
     let mut reopen_unanswered = false;
@@ -4757,6 +4760,29 @@ async fn surface_task(
     }
 
     loop {
+        // A surface without image, such as the background session of a hidden tab, sends no surface event of its program
+        // status, so it sends the program state value of its session, at the open and at each change
+        // (docs/spec/vt-core.md#background-program-state).
+        if !headless {
+            program_state_sent = None;
+        } else if let Some(session) = session_id.as_deref().or(ended_session.as_deref()) {
+            let foreground = processes_sent
+                .list
+                .as_ref()
+                .and_then(|(foreground, _)| foreground.as_ref())
+                .map(|process| process.pid);
+            let program = crate::program_status::surface_program(
+                &status.program.current(session).records,
+                foreground,
+            );
+            if program_state_sent.as_ref() != Some(&program) {
+                let event = json!({"surface": surface_id, "body": {"event": "program.state", "program": program}});
+                if output_tx.send(event.to_string()).await.is_err() {
+                    return;
+                }
+                program_state_sent = Some(program);
+            }
+        }
         if exit_pending
             && sync_deadline.is_none()
             && image_state
@@ -4933,7 +4959,8 @@ async fn surface_task(
                         if ended_session.is_some() && !restart {
                             requested_image = image;
                             headless = requested_image.is_none();
-                            record_surface_mode(&log, &surface_id, headless, "open");
+                            program_state_sent = None;
+                        record_surface_mode(&log, &surface_id, headless, "open");
                             if !exit_pending && output_tx.reply(json!({"surface": surface_id, "body": {"event": "exit"}})).await.is_err() { return; }
                             alternate_sent = Some(AlternateRows::default());
                             if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
@@ -4963,6 +4990,7 @@ async fn surface_task(
                         starts_shell = request.program.is_none();
                         requested_shell = request;
                         headless = requested_image.is_none();
+                        program_state_sent = None;
                         record_surface_mode(&log, &surface_id, headless, "open");
                         if headless && !open_headless(&surface_id, &requested_shell, &mut session_id, &mut engine, &session_port, &output_tx, &mut inputs).await { return; }
                         if !open_if_configured(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, open_requested, &requested_image, &requested_shell, &mut session_id,
@@ -5095,7 +5123,8 @@ async fn surface_task(
                         // draws nothing until the reconnected client asks for an image again.
                         if image_released {
                             headless = true;
-                            record_surface_mode(&log, &surface_id, headless, "reconnect");
+                            program_state_sent = None;
+                        record_surface_mode(&log, &surface_id, headless, "reconnect");
                         }
                     }
                     SurfaceCommand::ImageDetach { detach, request_check } => {
@@ -5410,6 +5439,7 @@ async fn surface_task(
                         // A configured image draws the session again, also after a detach made
                         // the surface headless.
                         headless = false;
+                        program_state_sent = None;
                         record_surface_mode(&log, &surface_id, headless, "configure");
                         refresh_inline_image_positions(&mut engine, &mut image_state);
                         if let Some(sid) = session_id.as_ref() {
@@ -6463,7 +6493,8 @@ async fn surface_task(
                                 }
                                 image_state = Some(new_state);
                                 headless = false;
-                                record_surface_mode(&log, &surface_id, headless, "configure");
+                                program_state_sent = None;
+                        record_surface_mode(&log, &surface_id, headless, "configure");
                                 let shown = match (session_id.as_ref(), ended_session.as_ref()) {
                                     (Some(sid), _) => {
                                         if let Err(error) = session_port.resize(sid, cols, rows).await {
