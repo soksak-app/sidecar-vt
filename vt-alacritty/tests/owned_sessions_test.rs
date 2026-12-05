@@ -1132,7 +1132,7 @@ async fn sessions_lists_each_open_owned_session_with_its_owner_root_creation_siz
     assert_eq!(
         service.sessions("r1").await,
         json!({"operation": "sessions", "request": "r1", "ok": true, "sessions": [
-            {"session": kept, "surface": "o1", "root": "/project", "creation": "k1", "size": size(400.0, 200.0, 2.0), "plugin": "terminal", "program": null, "params": {"program": "/bin/cat"}}
+            {"session": kept, "surface": "o1", "root": "/project", "creation": "k1", "size": size(400.0, 200.0, 2.0), "plugin": "terminal", "program": null, "params": {"program": "/bin/cat"}, "deferred": false, "started": true}
         ]})
     );
 }
@@ -1825,5 +1825,274 @@ async fn a_drawing_state_of_a_surface_that_was_never_seen_creates_the_surface_wi
     assert_eq!(
         reply["body"]["attached"], true,
         "the other surface changed: {reply}"
+    );
+}
+
+/// The body of a deferred owned open with `env` (core docs/spec/persistent-services.md#owned-session-messages).
+fn deferred_body(creation: &str, params: Value, env: Value) -> Value {
+    let mut body = open_body(creation, size(400.0, 200.0, 2.0), params);
+    body["deferred"] = json!(true);
+    body["env"] = env;
+    body
+}
+
+/// A deferred open names a session and starts no process: the session is listed as deferred and not started, its read,
+/// input, paste and attach are refused until its start, and the start runs the program with the variables of the open.
+#[tokio::test]
+async fn a_deferred_session_starts_its_program_with_the_env_of_its_open_at_its_start() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    service
+        .send(
+            "o1",
+            "c1",
+            deferred_body(
+                "k1",
+                shell_params("printf \"<$SOUL_TOKEN>\"; exec cat"),
+                json!([{"name": "SOUL_TOKEN", "value": "kept-in-memory"}]),
+            ),
+        )
+        .await;
+    let opened = service.reply("c1").await;
+    let session = opened["session"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the deferred open names no session: {opened}"))
+        .to_string();
+    let listed = service.sessions("r1").await;
+    let entry = listed["sessions"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|entry| entry["session"] == session.as_str())
+        })
+        .unwrap_or_else(|| panic!("the deferred session is not listed: {listed}"))
+        .clone();
+    assert_eq!(
+        (entry["deferred"].clone(), entry["started"].clone()),
+        (json!(true), json!(false)),
+        "{entry}"
+    );
+    let not_started = json!({"error": format!("session {session} is not started")});
+    assert_eq!(
+        service.read_session("o1", "r2", &session).await,
+        not_started
+    );
+    service
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "x"}),
+        )
+        .await;
+    assert_eq!(service.reply("i1").await, not_started);
+    service
+        .send(
+            "o1",
+            "p1",
+            json!({"operation": "paste", "session": session, "text": "x"}),
+        )
+        .await;
+    assert_eq!(service.reply("p1").await, not_started);
+    assert_eq!(service.attach("t1", "a1", &session).await, not_started);
+
+    service
+        .send(
+            "o2",
+            "s0",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("s0").await,
+        json!({"error": format!("surface o2 does not own session {session}")})
+    );
+    service
+        .send(
+            "o1",
+            "s1",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(service.reply("s1").await, json!({"session": session}));
+    let read = service.read_until("o1", &session, "<kept-in-memory>").await;
+    assert!(
+        read.to_string().contains("<kept-in-memory>"),
+        "the program did not receive the variable: {read}"
+    );
+    service
+        .send(
+            "o1",
+            "s2",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("s2").await,
+        json!({"error": "session already started"})
+    );
+    let listed = service.sessions("r3").await;
+    let entry = listed["sessions"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|entry| entry["session"] == session.as_str())
+        })
+        .unwrap_or_else(|| panic!("the started session is not listed: {listed}"))
+        .clone();
+    assert_eq!(
+        (entry["deferred"].clone(), entry["started"].clone()),
+        (json!(true), json!(true)),
+        "{entry}"
+    );
+}
+
+/// A start of a session that its open did not defer is refused, and an end before the start ends the session without a process.
+#[tokio::test]
+async fn start_refuses_a_session_that_was_not_deferred_and_end_discards_an_unstarted_one() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let running = service.open_session("o1", "c1", cat_params()).await;
+    service
+        .send(
+            "o1",
+            "s1",
+            json!({"operation": "start", "session": running}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("s1").await,
+        json!({"error": "session is not deferred"})
+    );
+    service
+        .send(
+            "o1",
+            "s2",
+            json!({"operation": "start", "session": "owned-missing"}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("s2").await,
+        json!({"error": "session owned-missing is not open"})
+    );
+    service
+        .send("o1", "c2", deferred_body("k2", cat_params(), json!([])))
+        .await;
+    let deferred = service.reply("c2").await["session"]
+        .as_str()
+        .expect("the deferred open names a session")
+        .to_string();
+    service
+        .send("o1", "e1", json!({"operation": "end", "session": deferred}))
+        .await;
+    assert_eq!(
+        service.reply("e1").await,
+        json!({"session": deferred, "ended": true})
+    );
+    service
+        .send(
+            "o1",
+            "s3",
+            json!({"operation": "start", "session": deferred}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("s3").await,
+        json!({"error": format!("session {deferred} is not open")})
+    );
+    let listed = service.sessions("r1").await;
+    assert!(
+        !listed.to_string().contains(&deferred),
+        "the ended deferred session is listed: {listed}"
+    );
+}
+
+/// The env of an owned open is checked before any session opens; a refusal names the index and the member, never the value.
+#[tokio::test]
+async fn an_owned_open_refuses_an_invalid_env_without_naming_its_value() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    for (index, (env, error)) in [
+        (
+            json!("SECRET=1"),
+            "open env must be an array of {name, value} objects",
+        ),
+        (
+            json!([{"name": "A"}]),
+            "open env[0] must be an object with the text members name and value",
+        ),
+        (
+            json!([{"name": "A=B", "value": "secret-value"}]),
+            "open env[0].name must be a non-empty text without '=' or NUL",
+        ),
+        (
+            json!([{"name": "A", "value": "secret\u{0}value"}]),
+            "open env[0].value must not contain NUL",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cid = format!("c{index}");
+        service
+            .send(
+                "o1",
+                &cid,
+                deferred_body(&format!("k{index}"), cat_params(), env),
+            )
+            .await;
+        let reply = service.reply(&cid).await;
+        assert_eq!(reply, json!({"error": error}), "env case {index}");
+        assert!(!reply.to_string().contains("secret"), "{reply}");
+    }
+    assert_eq!(
+        service.sessions("r1").await["sessions"],
+        json!([]),
+        "a refused open opened a session"
+    );
+}
+
+/// A deferred session that started and whose program ended leaves the tab that shows it with the last screen of the session
+/// (docs/spec/vt-core.md#ended-surface).
+#[tokio::test]
+async fn a_tab_of_a_started_deferred_session_keeps_its_last_screen_after_the_end() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    service
+        .send(
+            "o1",
+            "c1",
+            deferred_body(
+                "k1",
+                shell_params("printf \"$SOUL_MARK\"; read line"),
+                json!([{"name": "SOUL_MARK", "value": "SOUL-SCREEN"}]),
+            ),
+        )
+        .await;
+    let session = service.reply("c1").await["session"]
+        .as_str()
+        .expect("the deferred open names a session")
+        .to_string();
+    service
+        .send(
+            "o1",
+            "s1",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(service.reply("s1").await, json!({"session": session}));
+    service.read_until("o1", &session, "SOUL-SCREEN").await;
+    assert_eq!(service.attach("t1", "a1", &session).await["attached"], true);
+    service
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "\r"}),
+        )
+        .await;
+    service
+        .line_where("the exit of t1", |value| {
+            value["surface"] == "t1" && value["body"]["event"] == "exit"
+        })
+        .await;
+    let screen = service.screen_text("t1").await;
+    assert!(
+        screen.contains("SOUL-SCREEN"),
+        "the tab keeps the last screen of the ended session: {screen:?}"
     );
 }

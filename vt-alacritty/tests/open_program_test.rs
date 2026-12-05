@@ -414,6 +414,58 @@ async fn each_invalid_open_value_is_refused_with_an_explicit_error() {
     }
 }
 
+/// The env of an open reaches the environment of the program of that session only (docs/spec/agent-roles.md of core, launch
+/// parameters, and the session environment of the terminal page).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_env_of_an_open_reaches_the_environment_of_its_program() {
+    let mut service = start_service();
+    let script = "printf '\\033]9;env-%s\\007' \"$TAB_SECRET\"; exec cat";
+    let open = json!({"program": "sh", "args": ["-c", script],
+        "env": [{"name": "TAB_SECRET", "value": "from-the-open"}]});
+    service.send(&open_lines(open)).await;
+    let answer = service.next_answer().await;
+    assert_eq!(
+        notice(&answer),
+        "env-from-the-open",
+        "the program received the variable of its open: {answer}"
+    );
+    service.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_invalid_open_env_is_refused_without_its_value() {
+    let cases = [
+        (
+            json!({"env": [{"name": "A", "value": "secret"}]}),
+            "open env require program",
+        ),
+        (
+            json!({"program": "sh", "env": {"A": "secret"}}),
+            "open env must be an array of {name, value} objects",
+        ),
+        (
+            json!({"program": "sh", "env": [{"name": "A", "value": 7}]}),
+            "open env[0] must be an object with the text members name and value",
+        ),
+        (
+            json!({"program": "sh", "env": [{"name": "", "value": "secret"}]}),
+            "open env[0].name must be a non-empty text without '=' or NUL",
+        ),
+        (
+            json!({"program": "sh", "env": [{"name": "A", "value": "secret\u{0}"}]}),
+            "open env[0].value must not contain NUL",
+        ),
+    ];
+    for (body, reason) in cases {
+        let answer = refused(body.clone()).await;
+        assert_eq!(
+            answer["body"],
+            json!({"error": "invalidParams", "reason": reason}),
+            "the refusal of an env"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_relative_program_without_directory_resolves_from_home() {
     // The service runs with HOME set to the folder that holds the program. The test process keeps its own HOME, and the
