@@ -202,6 +202,21 @@ impl Sidecar {
             .await;
     }
 
+    /// Opens `script` as the program of the session, run by `/bin/sh -c` without an interactive shell, with the image region
+    /// `view`, and watches its screen. An interactive shell controls jobs: the child of each command puts itself into its own
+    /// process group with `setpgid`, which failed with `EPERM` under the load of the full test run, and the shell then writes
+    /// `sh: child setpgid (<pid> to <pid>): Operation not permitted` onto the screen that the test reads. `sh -c` controls no jobs.
+    /// A program that reads the keys of a read sets raw mode before it prints the mark that the test waits for, so no key of the
+    /// read reaches the terminal while it still echoes.
+    async fn open_program(&mut self, script: &str) {
+        self.send(json!({"operation": "open", "program": "/bin/sh", "args": ["-c", script], "directory": "/tmp", "image": "view"}))
+            .await;
+        self.send(json!({"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}))
+            .await;
+        self.send(json!({"operation": "screen.watch", "enabled": true}))
+            .await;
+    }
+
     async fn type_text(&mut self, text: &str) {
         self.send(json!({"operation": "input", "actions": [{"type": "insert", "text": text, "replacementRange": null, "attributed": false}],
             "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}))
@@ -352,12 +367,11 @@ async fn a_scroll_read_in_less_shows_the_later_lines_and_restores_the_screen() {
 #[tokio::test]
 async fn a_scroll_read_paced_by_the_draws_reads_a_program_that_draws_late() {
     let mut sidecar = Sidecar::start();
-    sidecar.open().await;
     sidecar
-        .type_text(concat!(
-            "printf '\\033[?1049h\\033[H%s%s' rea dy; stty raw -echo; ",
+        .open_program(concat!(
+            "stty raw -echo; printf '\\033[?1049h\\033[H%s%s' rea dy; ",
             "dd bs=3 count=1 >/dev/null 2>&1; sleep 0.2; printf '\\033[H%s%s' dra wn; ",
-            "dd bs=3 count=1 >/dev/null 2>&1; sleep 0.2; printf '\\033[H%s%s' rea dy; dd bs=1 count=1 >/dev/null 2>&1\r"
+            "dd bs=3 count=1 >/dev/null 2>&1; sleep 0.2; printf '\\033[H%s%s' rea dy; dd bs=1 count=1 >/dev/null 2>&1"
         ))
         .await;
     sidecar
@@ -407,11 +421,10 @@ async fn input_of_the_person_during_a_scroll_read_refuses_the_read() {
 #[tokio::test]
 async fn a_scroll_read_of_a_program_with_mouse_tracking_sends_wheel_reports() {
     let mut sidecar = Sidecar::start();
-    sidecar.open().await;
     sidecar
-        .type_text(concat!(
-            "printf '\\033[?1000h\\033[?1006h%s%s' RE ADY; stty raw -echo; ",
-            "while :; do printf '<%s>' \"$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')\"; done\r"
+        .open_program(concat!(
+            "stty raw -echo; printf '\\033[?1000h\\033[?1006h%s%s' RE ADY; ",
+            "while :; do printf '<%s>' \"$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')\"; done"
         ))
         .await;
     // READY follows the modes in the same output, so the engine has the modes when the screen shows it.
@@ -439,11 +452,10 @@ async fn a_scroll_read_of_a_program_with_mouse_tracking_sends_wheel_reports() {
 #[tokio::test]
 async fn a_scroll_read_of_a_program_with_synchronized_output_settles_by_sync() {
     let mut sidecar = Sidecar::start();
-    sidecar.open().await;
     sidecar
-        .type_text(concat!(
-            "printf '\\033[?1049h%s%s' RE ADY; stty raw -echo; ",
-            "while :; do printf '\\033[?2026h\\033[H\\033[2Kkey %s\\033[?2026l' \"$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')\"; done\r"
+        .open_program(concat!(
+            "stty raw -echo; printf '\\033[?1049h%s%s' RE ADY; ",
+            "while :; do printf '\\033[?2026h\\033[H\\033[2Kkey %s\\033[?2026l' \"$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')\"; done"
         ))
         .await;
     sidecar
@@ -480,11 +492,10 @@ async fn a_scroll_read_of_a_program_with_synchronized_output_settles_by_sync() {
 #[tokio::test]
 async fn a_scroll_read_of_a_program_that_answers_after_the_interval_settles_by_quiet() {
     let mut sidecar = Sidecar::start();
-    sidecar.open().await;
     sidecar
-        .type_text(concat!(
-            "printf '\\033[?1049h%s%s' RE ADY; stty raw -echo; ",
-            "dd bs=3 count=1 >/dev/null 2>&1; sleep 1; printf '%s%s' LA TE; dd bs=1 count=3 >/dev/null 2>&1\r"
+        .open_program(concat!(
+            "stty raw -echo; printf '\\033[?1049h%s%s' RE ADY; ",
+            "dd bs=3 count=1 >/dev/null 2>&1; sleep 1; printf '%s%s' LA TE; dd bs=1 count=3 >/dev/null 2>&1"
         ))
         .await;
     sidecar
@@ -505,10 +516,9 @@ async fn a_scroll_read_of_a_program_that_answers_after_the_interval_settles_by_q
 #[tokio::test]
 async fn a_scroll_read_on_the_primary_screen_moves_the_viewport_and_returns() {
     let mut sidecar = Sidecar::start();
-    sidecar.open().await;
-    // The prompt of the shell is set, so the screen is complete when it shows the prompt after the last row.
+    // The program writes `done$` after the last row, so the screen is complete when it shows that line after the last row.
     sidecar
-        .type_text("PS1='done$ '; seq -f 'row %04g' 1 200\r")
+        .open_program("seq -f 'row %04g' 1 200; printf 'done$ '; exec cat")
         .await;
     let before = sidecar
         .screen_until(|rows| {

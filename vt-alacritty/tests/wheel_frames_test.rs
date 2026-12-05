@@ -187,18 +187,15 @@ impl Hosted {
             .collect()
     }
 
-    /// Opens a shell with the image region `view`, writes 200 lines of history and waits until the screen shows the last line
+    /// Opens a program with the image region `view` that writes 200 lines of history and waits until the screen shows the last line
     /// and the surface has drawn every change: no frame request waits and a read after a tick finds no new frame.
     async fn open_with_history(&mut self) {
-        self.send(
-            json!({"operation": "open", "shell": "/bin/sh", "directory": "/tmp", "image": "view"}),
-        )
-        .await;
-        self.send(json!({"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}))
+        // The program runs without an interactive shell: a shell that controls jobs writes `sh: child setpgid (<pid> to <pid>):
+        // Operation not permitted` onto the screen when the `setpgid` of a child fails under load, and `sh -c` controls no jobs.
+        self.send(json!({"operation": "open", "program": "/bin/sh", "args": ["-c", format!("seq 1 200; echo {READY}; exec cat")],
+            "directory": "/tmp", "image": "view"}))
             .await;
-        self.send(json!({"operation": "input", "actions": [{"type": "insert", "text": format!("seq 1 200; echo {READY}\r"),
-            "replacementRange": null, "attributed": false}],
-            "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}))
+        self.send(json!({"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}))
             .await;
         loop {
             self.tick().await;
