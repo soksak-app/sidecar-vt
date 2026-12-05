@@ -27,7 +27,7 @@ test("the runner prints the running line of a test before its pass line (S76-1)"
     [runner, "--config-file", ".config/nextest.toml", "-p", "soksak-sidecar-vt-core", "-E", "test(=request_operation_names_the_kind_of_request)"],
     { cwd: root, encoding: "utf8", timeout: 230000 },
   );
-  assert.equal(result.status, 0, `runner exited with ${result.status}: ${result.stderr}`);
+  assert.equal(result.status, 0, `runner exited with ${result.status}, signal ${result.signal}, error ${result.error?.code}, ${result.stdout.length} bytes of output and ${result.stderr.length} of errors: ${result.stderr.slice(-4000)}`);
   const lines = result.stdout.split("\n");
   const running = lines.findIndex((line) => line === "RUNNING soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request");
   const passed = lines.findIndex((line) => /^PASS \[ *[0-9.]+s\] soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request$/.test(line));
@@ -58,3 +58,30 @@ for (const [line, status] of [
     assert.ok(result.stderr.includes(line), result.stderr);
   });
 }
+
+// The output of a run has no size limit: a build that rebuilds the workspace, or that links thousands of objects that the link
+// check names, prints megabytes, and the runner passes every line of it and ends with the status of Cargo (S316).
+test("the runner passes an output of any size and ends with the status of Cargo (S316)", { timeout: 30000 }, (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "nextest-run-size-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const cargo = path.join(folder, "cargo");
+  // 40000 lines of 60 characters on each stream: 2.4 MB each, more than any fixed buffer of a reader of the runner.
+  writeFileSync(cargo, [
+    "#!/bin/sh",
+    `awk 'BEGIN { for (i = 1; i <= 40000; i++) { printf "%059d\\n", i; printf "%059d\\n", i > "/dev/stderr" } }'`,
+    "printf 'last line\\n' >&2",
+    "exit 0",
+    "",
+  ].join("\n"));
+  chmodSync(cargo, 0o755);
+  const result = spawnSync(process.execPath, [runner, "--workspace"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 25000,
+    env: { ...process.env, PATH: `${folder}:${process.env.PATH}` },
+  });
+  assert.equal(result.status, 0, `runner exited with ${result.status}, signal ${result.signal}, error ${result.error?.code}`);
+  assert.equal(result.stdout.split("\n").filter(Boolean).length, 40000);
+  assert.ok(result.stderr.endsWith("last line\n"), result.stderr.slice(-200));
+});
+
