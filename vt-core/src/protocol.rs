@@ -2482,9 +2482,9 @@ fn record_frame(
     );
 }
 
-/// Sends the screen of a surface that has no raster: the frame record, then the message. A screen
-/// that cannot be hashed is an error record and nothing is sent. Returns false when the output is
-/// closed.
+/// Answers a `screen.read` without parameters with the full form of the screen: the frame record, then the message, as the reply
+/// of the request, so it carries the `cids` of the request (docs/spec/vt-core.md#background-program-state). A screen that cannot
+/// be hashed is an error record and the error reply of the request. Returns false when the output is closed.
 #[allow(clippy::too_many_arguments)]
 async fn send_plain_screen(
     surface_id: &str,
@@ -2496,30 +2496,35 @@ async fn send_plain_screen(
     sequence: u64,
     image: Option<&ImageState>,
 ) -> bool {
-    let layout = match crate::frame::render_layout(screen) {
-        Ok(layout) => layout,
-        Err(error) => {
-            log.record_error("screen", error);
-            return true;
-        }
-    };
-    let (line, sent) = match screen_event(
-        surface_id,
-        log,
-        sequence,
-        screens.order(),
-        image,
-        screen,
-        &layout,
-    ) {
+    let message = crate::frame::render_layout(screen).and_then(|layout| {
+        screen_event(
+            surface_id,
+            log,
+            sequence,
+            screens.order(),
+            image,
+            screen,
+            &layout,
+        )
+    });
+    let (line, sent) = match message {
         Ok(message) => message,
         Err(error) => {
-            log.record_error("screen", error);
-            return true;
+            log.record_error("screen", &error);
+            let response = json!({"surface": surface_id, "body": {"error": "screenFailed", "reason": error.to_string()}});
+            return output_tx.reply(response).await.is_ok();
         }
     };
     record_frame(log, surface_id, session, screen, "screen", sequence, None);
-    if output_tx.send(line).await.is_err() {
+    let reply: Value = match serde_json::from_str(&line) {
+        Ok(reply) => reply,
+        Err(error) => {
+            log.record_error("screen", format!("the screen message is not JSON: {error}"));
+            let response = json!({"surface": surface_id, "body": {"error": "screenFailed", "reason": error.to_string()}});
+            return output_tx.reply(response).await.is_ok();
+        }
+    };
+    if output_tx.reply(reply).await.is_err() {
         return false;
     }
     screens.sent(sent);

@@ -124,6 +124,34 @@ impl Hosted {
         self.send(body).await;
     }
 
+    /// Sends a request that waits for its reply with the correlation identifiers `cids`.
+    async fn ask(&mut self, body: Value, cids: &[&str]) {
+        let line = json!({"surface": "s1", "root": "/tmp", "cids": cids, "body": body});
+        self.to_serve
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .expect("the request line was not written");
+    }
+
+    /// Reads lines until a line of the surface whose body is the event `event`, and returns that whole line.
+    async fn line_of(&mut self, event: &str) -> Value {
+        loop {
+            let line = self
+                .lines
+                .next_line()
+                .await
+                .expect("failed to read a sidecar line")
+                .expect("the sidecar closed its output");
+            let value: Value = serde_json::from_str(&line).expect("the sidecar line is not JSON");
+            if value["body"]["error"].is_string() {
+                panic!("the sidecar answered an error: {line}");
+            }
+            if value["body"]["event"] == event {
+                return value;
+            }
+        }
+    }
+
     /// Reads lines of the surface until one satisfies `matches` and returns the bodies of the lines read, the matching one
     /// last. It answers each frame request with a tick and each drawn frame with `consumed`. An error fails the test.
     async fn until(&mut self, matches: impl Fn(&Value) -> bool) -> Vec<Value> {
@@ -230,5 +258,29 @@ async fn a_surface_with_image_receives_no_program_state() {
     assert!(
         !read.iter().any(|body| body["event"] == "program.state"),
         "a surface with image receives no program state: {read:?}"
+    );
+}
+
+/// core.tab.read reads the screen of the background session of a hidden tab with screen.read and waits for the reply that carries the
+/// correlation identifiers of its request, so the full screen message of the reply carries them.
+#[tokio::test]
+async fn the_screen_read_of_a_surface_without_image_answers_its_request() {
+    let mut hosted = Hosted::start();
+
+    hosted.open(false).await;
+    hosted.until(claude_rests).await;
+    hosted
+        .ask(json!({"operation": "screen.read"}), &["read-1"])
+        .await;
+    let screen = hosted.line_of("screen").await;
+    assert_eq!(
+        screen["cids"],
+        json!(["read-1"]),
+        "the screen of the read names its request: {screen}"
+    );
+    assert_eq!(
+        screen["body"]["base"],
+        json!(true),
+        "the reply of a screen read is the full form: {screen}"
     );
 }
