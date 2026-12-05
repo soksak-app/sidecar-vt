@@ -1,5 +1,6 @@
 # Changelog
 
+- S313: A surface without image, such as the background session of a hidden tab, sends `{event: "activity", activity}` with the activity level of its session after each `program.state` of an open without image and at each change, so core has the activity of a hidden tab (core F1877).
 - S312: An owned session gives its program state by the one rule of the terminal page and the background session: an `error` record gives `idle`, and records without a state send `null` after a state, instead of keeping the state sent last (core F1876).
 - S309: The full screen message that answers `screen.read` is the reply of the request and carries its `cids`, and a screen that cannot be encoded is answered with `screenFailed`, so core.tab.read of core receives the screen of a hidden tab (core F1869).
 - S307: An `open` with `program` does not use a `shell` beside it, so the background open of a program tab, which carries the shell setting, starts or reattaches its session instead of being refused with `open program and shell are both set` (core F1869).

@@ -353,6 +353,39 @@ pub fn surface_program(records: &[RecordView], foreground: Option<i32>) -> Value
     json!({"state": state, "pid": foreground, "app": app})
 }
 
+/// The core activity levels from the lowest to the highest (core docs/spec/terminal-state.md#activity).
+const ACTIVITY_ORDER: [&str; 4] = ["idle", "failed", "running", "attention"];
+
+/// The activity level of a session (core docs/spec/terminal-state.md#activity), the level that the terminal page derives for a
+/// mounted tab, or None for no activity: the highest level of the records while the session has records, else `attention` for
+/// a notice, else the level of the terminal state, where an `exited` state with a nonzero exit code is `failed` and an `idle`
+/// state is `idle` whatever exit code it keeps.
+pub fn activity(program: &Current, shell: &crate::shell_state::Current) -> Option<&'static str> {
+    if !program.records.is_empty() {
+        return program
+            .records
+            .iter()
+            .map(|view| match view.record.state {
+                ProgramState::Blocked => "attention",
+                ProgramState::Error => "failed",
+                ProgramState::Working => "running",
+                ProgramState::Idle | ProgramState::Done => "idle",
+            })
+            .max_by_key(|level| ACTIVITY_ORDER.iter().position(|known| known == level));
+    }
+    if program.notice {
+        return Some("attention");
+    }
+    match shell.state {
+        None => None,
+        Some(crate::shell_state::ShellState::Idle) => Some("idle"),
+        Some(crate::shell_state::ShellState::Running) => Some("running"),
+        Some(crate::shell_state::ShellState::Exited) => {
+            shell.exit.filter(|code| *code != 0).map(|_| "failed")
+        }
+    }
+}
+
 impl RecordView {
     pub fn to_json(&self) -> Value {
         let record = &self.record;

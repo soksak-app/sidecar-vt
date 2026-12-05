@@ -3,7 +3,8 @@
 // `docs/spec/cases/terminal-state/program-status.json`) runs twice: with the output of each step fed in one piece, and
 // fed one byte at a time, so a case does not depend on how a read cuts the output. The program state value of the records
 // after the steps, as a background session reports it and as an owned session reports its state, is the `program` of the
-// case: one rule for each holder of a session (core docs/spec/terminal-state.md#shared-cases).
+// case: one rule for each holder of a session, and the activity of the session, as a background session reports it, is the
+// `activity` of the case (core docs/spec/terminal-state.md#shared-cases).
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
@@ -13,8 +14,9 @@ mod host_output;
 use engine::AlacrittyEngine;
 use serde_json::{Value, json};
 use soksak_sidecar_vt_core::program_status::{
-    ProgramStatusTracker, program_state, surface_program,
+    ProgramStatusTracker, activity, program_state, surface_program,
 };
+use soksak_sidecar_vt_core::shell_state::ShellStateTracker;
 use soksak_sidecar_vt_core::{Engine, EngineEvent};
 
 const CASES: &str = include_str!("fixtures/terminal-state-program-status.json");
@@ -25,6 +27,7 @@ struct Outcome {
     read: Value,
     program: Value,
     owned: Option<&'static str>,
+    activity: Option<&'static str>,
     rejected: usize,
     written: Vec<String>,
 }
@@ -32,11 +35,13 @@ struct Outcome {
 fn run_case(case: &Value, bytewise: bool) -> Outcome {
     let mut engine = AlacrittyEngine::new();
     let mut tracker = ProgramStatusTracker::default();
+    let mut shell = ShellStateTracker::default();
     let mut outcome = Outcome {
         events: Vec::new(),
         read: Value::Null,
         program: Value::Null,
         owned: None,
+        activity: None,
         rejected: 0,
         written: Vec::new(),
     };
@@ -59,6 +64,11 @@ fn run_case(case: &Value, bytewise: bool) -> Outcome {
                         .written
                         .push(String::from_utf8(bytes.clone()).expect("a reply is UTF-8")),
                     _ => {
+                        if let EngineEvent::ShellState { marker, params } = &event {
+                            shell
+                                .apply(SESSION, *marker, params)
+                                .expect("the engine gives only valid marks");
+                        }
                         if let Some(change) = tracker.apply(SESSION, &event) {
                             outcome.events.push(event_of(change.current.to_json()));
                         }
@@ -81,6 +91,7 @@ fn run_case(case: &Value, bytewise: bool) -> Outcome {
     outcome.read = current.to_json();
     outcome.program = surface_program(&current.records, None);
     outcome.owned = program_state(&current.records);
+    outcome.activity = activity(&current, &shell.current(SESSION));
     outcome
 }
 
@@ -141,6 +152,12 @@ fn shared_program_status_cases_run_through_the_engine_and_the_tracker() {
                 failures.push(format!(
                     "{name} ({label}): owned session state {:?}, expected {}",
                     outcome.owned, program["state"]
+                ));
+            }
+            if outcome.activity != case["activity"].as_str() {
+                failures.push(format!(
+                    "{name} ({label}): activity {:?}, expected {}",
+                    outcome.activity, case["activity"]
                 ));
             }
             if outcome.rejected as u64
