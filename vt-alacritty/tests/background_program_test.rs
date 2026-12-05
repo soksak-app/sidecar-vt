@@ -116,6 +116,10 @@ impl Hosted {
             "args": ["-c", RESTING, "sh", recording]});
         if image {
             body["image"] = json!("view");
+        } else {
+            // The workbench sends the value of the shell setting with the mapped tab parameters of the declaration, as the terminal
+            // plugin declares them (docs/spec/vt-core.md#background-program-state).
+            body["shell"] = json!("login");
         }
         self.send(body).await;
     }

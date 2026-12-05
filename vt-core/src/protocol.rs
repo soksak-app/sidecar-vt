@@ -6850,12 +6850,9 @@ pub(crate) fn open_launch(body: &Value) -> Result<(String, Option<String>, Vec<S
         Some(_) => return Err("open args must be an array of texts".to_string()),
     };
     match program {
-        Some(program) => {
-            if body.get("shell").is_some() {
-                return Err("open program and shell are both set".to_string());
-            }
-            Ok((String::new(), Some(program), args))
-        }
+        // A program starts without a shell, so the shell setting that the request carries, such as the background open of
+        // the workbench that maps the setting for every tab, does not apply to it.
+        Some(program) => Ok((String::new(), Some(program), args)),
         None => {
             if body.get("args").is_some() {
                 return Err("open args require program".to_string());

@@ -1,5 +1,6 @@
 # Changelog
 
+- S307: An `open` with `program` does not use a `shell` beside it, so the background open of a program tab, which carries the shell setting, starts or reattaches its session instead of being refused with `open program and shell are both set` (core F1869).
 - S306: A surface without image, such as the background session of a hidden tab, sends `{event: "program.state", program}` with the program state value of its session at each open without image and at each change, so core reports the program of a hidden tab (core F1869). Verification: Red of `background_program_test` (no `program.state`, time limit), then Green and `make test`.
 - S302: The scroll read and wheel frame tests run their programs with `/bin/sh -c` instead of typing them into an interactive shell, whose job control wrote `sh: child setpgid … Operation not permitted` onto the screen under load, and the programs set raw mode before their mark. Verification: Red 4 of 90 parallel runs, then Green 90 of 90 and `make test`.
 - S301: The version is 0.0.54, so the release run publishes S298 and S300.

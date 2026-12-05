@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S307: `program`을 가진 `open`은 옆의 `shell`을 쓰지 않으므로, 셸 설정을 담은 프로그램 탭의 background open은 `open program and shell are both set`으로 거부되지 않고 그 session을 시작하거나 다시 붙는다(core F1869).
 - S306: 숨은 탭의 background session처럼 image가 없는 표면은 image 없는 open 때마다, 그리고 바뀔 때마다 자기 session의 program state 값을 담은 `{event: "program.state", program}`을 보내므로 core가 숨은 탭의 program을 보고한다(core F1869). 검증: `background_program_test`의 Red(`program.state` 없음, 시간 제한), 그다음 Green과 `make test`.
 - S302: scroll read와 wheel frame test는 프로그램을 대화형 셸에 입력하는 대신 `/bin/sh -c`로 실행한다. 대화형 셸의 job control은 부하에서 화면에 `sh: child setpgid … Operation not permitted`를 썼다. 프로그램은 mark 전에 raw mode를 켠다. 확인: 병렬 실행 90번 중 4번의 Red, 그다음 90번 모두의 Green과 `make test`.
 - S301: version은 0.0.54이며 release run이 S298과 S300을 게시한다.

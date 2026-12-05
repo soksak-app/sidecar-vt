@@ -393,11 +393,6 @@ async fn each_invalid_open_value_is_refused_with_an_explicit_error() {
             "invalidParams",
             "open args require program",
         ),
-        (
-            json!({"program": "sh", "shell": "login"}),
-            "invalidParams",
-            "open program and shell are both set",
-        ),
     ];
     for (body, error, reason) in cases {
         let answer = refused(body.clone()).await;
