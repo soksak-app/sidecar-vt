@@ -32,12 +32,30 @@ struct Sidecar {
     held: Vec<Value>,
     /// Whether a `screen.changed` event came since `screen_until` last read the screen.
     changed: bool,
-    /// The quiet interval of a read whose ticks follow the draws of the program, or `None` while the ticks do not.
-    paced: Option<u32>,
-    /// Whether the program drew since the last step of a paced read ended.
-    drawn: bool,
-    /// The ticks sent since the last draw of the program in a paced read.
-    since_draw: u32,
+    /// The read whose ticks follow the screen of the program, or `None` while the ticks do not.
+    pace: Option<Pace>,
+}
+
+/// The screen that each step of a read must show: the ticks of a step come only once the program has drawn that screen.
+type StepScreen = Box<dyn Fn(&[String]) -> bool + Send>;
+
+/// A scroll read whose ticks follow the screen of the program. A tick of this test comes at once and not at a display frame, so
+/// `quiet` ticks could end a step inside a gap of one redraw; the ticks of a step wait until the program has drawn the screen of
+/// that step, which the test reads after each `screen.changed`.
+struct Pace {
+    quiet: u32,
+    /// The screen of the scroll step and the screen of the restore step.
+    steps: [StepScreen; 2],
+    /// The step whose screen the ticks wait for.
+    step: usize,
+    /// Whether the last screen read shows the screen of the step, so its ticks are sent.
+    shown: bool,
+    /// The ticks sent in the step since its screen was shown: after `quiet` of them the read ends the step.
+    sent: u32,
+    /// Whether a `screen.read` of the pace waits for its reply.
+    reading: bool,
+    /// Whether the screen changed while a read of the pace waited for its reply.
+    again: bool,
 }
 
 impl Sidecar {
@@ -84,9 +102,7 @@ impl Sidecar {
             answer_frames: true,
             held: Vec::new(),
             changed: false,
-            paced: None,
-            drawn: false,
-            since_draw: 0,
+            pace: None,
         }
     }
 
@@ -121,28 +137,50 @@ impl Sidecar {
         }
     }
 
-    /// Sends a tick of a paced read: after `quiet` ticks without a draw the step of the read ends, and the next step receives
-    /// ticks only after the program drew in it.
-    async fn paced_tick(&mut self, want: &Value, quiet: u32) {
+    /// Sends a tick of a paced read: after `quiet` ticks in a step whose screen was shown the read ends the step, and the ticks of
+    /// the next step wait for its screen.
+    async fn paced_tick(&mut self, want: &Value) {
         self.tick(want).await;
-        self.since_draw += 1;
-        if self.since_draw >= quiet {
-            self.drawn = false;
-            self.since_draw = 0;
+        let pace = self
+            .pace
+            .as_mut()
+            .expect("a paced tick belongs to a paced read");
+        pace.sent += 1;
+        if pace.sent >= pace.quiet && pace.step == 0 {
+            pace.step = 1;
+            pace.shown = false;
+            pace.sent = 0;
         }
     }
 
-    /// A scroll read by `by` whose ticks come only after the program drew in each step. A tick of this test comes at once and not
-    /// at a display frame, so `quiet` ticks right after the input could end a step before a program under load draws; the host
-    /// of a window spaces the ticks by its display frames (core docs/spec/terminal-read.md#draw-of-the-program-scroll). The
-    /// program must draw without synchronized output, so that each step ends after `quiet` ticks.
-    async fn scroll_read_after_draws(&mut self, by: i64) -> Value {
-        self.paced = Some(6);
-        self.drawn = false;
-        self.since_draw = 0;
+    /// Asks for the screen of the program for the pace of a read.
+    async fn read_paced_screen(&mut self) {
+        self.pace.as_mut().expect("a paced read").reading = true;
+        self.send(json!({"operation": "screen.read"})).await;
+    }
+
+    /// A scroll read by `by` whose ticks wait in each step until the program has drawn the screen of that step: `scrolled` for
+    /// the scroll and `restored` for the restore. The host of a window spaces its ticks by its display frames (core
+    /// docs/spec/terminal-read.md#draw-of-the-program-scroll), and the screen stands for the end of a redraw, of which a
+    /// program gives no event. The program must draw without synchronized output, so that each step ends after `quiet` ticks.
+    async fn scroll_read_after_screens(
+        &mut self,
+        by: i64,
+        scrolled: impl Fn(&[String]) -> bool + Send + 'static,
+        restored: impl Fn(&[String]) -> bool + Send + 'static,
+    ) -> Value {
+        self.pace = Some(Pace {
+            quiet: 6,
+            steps: [Box::new(scrolled), Box::new(restored)],
+            step: 0,
+            shown: false,
+            sent: 0,
+            reading: false,
+            again: false,
+        });
         self.send_read(by).await;
         let reply = self.read_reply().await;
-        self.paced = None;
+        self.pace = None;
         assert!(
             self.held.is_empty(),
             "a paced read left held ticks: {reply}"
@@ -161,9 +199,9 @@ impl Sidecar {
                 .expect("the sidecar closed its output");
             let value: Value = serde_json::from_str(&line).expect("the sidecar line is not JSON");
             if let Some(want) = value["body"]["image"].get("want").cloned() {
-                if let Some(quiet) = self.paced {
-                    if self.drawn {
-                        self.paced_tick(&want, quiet).await;
+                if let Some(pace) = self.pace.as_ref() {
+                    if pace.shown {
+                        self.paced_tick(&want).await;
                     } else {
                         self.held.push(want);
                     }
@@ -176,13 +214,35 @@ impl Sidecar {
             }
             if value["body"]["event"] == "screen.changed" {
                 self.changed = true;
-                if let Some(quiet) = self.paced {
-                    self.drawn = true;
-                    self.since_draw = 0;
-                    for want in std::mem::take(&mut self.held) {
-                        self.paced_tick(&want, quiet).await;
+                if let Some(pace) = self.pace.as_mut() {
+                    if pace.reading {
+                        pace.again = true;
+                    } else {
+                        self.read_paced_screen().await;
                     }
                 }
+            }
+            if let Some(pace) = self.pace.as_mut()
+                && pace.reading
+                && value["body"]["event"] == "screen"
+                && value["body"]["base"] == true
+            {
+                pace.reading = false;
+                pace.shown = (pace.steps[pace.step])(&rows_of(&value));
+                let again = std::mem::take(&mut pace.again);
+                if pace.shown {
+                    for want in std::mem::take(&mut self.held) {
+                        if self.pace.as_ref().is_some_and(|pace| pace.shown) {
+                            self.paced_tick(&want).await;
+                        } else {
+                            self.held.push(want);
+                        }
+                    }
+                }
+                if again {
+                    self.read_paced_screen().await;
+                }
+                continue;
             }
             if value["surface"] == "s1" && matches(&value) {
                 return value;
@@ -230,29 +290,7 @@ impl Sidecar {
         let screen = self
             .until(|value| value["body"]["event"] == "screen" && value["body"]["base"] == true)
             .await;
-        let cols = screen["body"]["cols"]
-            .as_u64()
-            .expect("the screen has cols") as usize;
-        let cells = screen["body"]["cells"]
-            .as_array()
-            .expect("the full form has cells");
-        cells
-            .chunks(cols.max(1))
-            .map(|row| {
-                row.iter()
-                    .filter(|cell| cell["width"].as_u64() != Some(0))
-                    .map(|cell| {
-                        cell["grapheme"]
-                            .as_str()
-                            .filter(|text| !text.is_empty())
-                            .unwrap_or(" ")
-                            .to_string()
-                    })
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
+        rows_of(&screen)
     }
 
     /// Waits until the visible screen satisfies `ready`, reading it after each change of the screen.
@@ -303,6 +341,33 @@ impl Sidecar {
     }
 }
 
+/// The plain text of each row of a full `screen` message, whose cells are in row-major order.
+fn rows_of(screen: &Value) -> Vec<String> {
+    let cols = screen["body"]["cols"]
+        .as_u64()
+        .expect("the screen has cols") as usize;
+    let cells = screen["body"]["cells"]
+        .as_array()
+        .expect("the full form has cells");
+    cells
+        .chunks(cols.max(1))
+        .map(|row| {
+            row.iter()
+                .filter(|cell| cell["width"].as_u64() != Some(0))
+                .map(|cell| {
+                    cell["grapheme"]
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(" ")
+                        .to_string()
+                })
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
 fn numbered_file() -> tempfile::NamedTempFile {
     let file = tempfile::NamedTempFile::new().expect("a file for less");
     let numbered: String = (1..=400).map(|line| format!("line {line:04}\n")).collect();
@@ -333,7 +398,19 @@ async fn a_scroll_read_in_less_shows_the_later_lines_and_restores_the_screen() {
         })
         .await;
 
-    let first = sidecar.scroll_read_after_draws(-50).await;
+    let first = sidecar
+        .scroll_read_after_screens(
+            -50,
+            |rows| {
+                rows.first().is_some_and(|row| row == "line 0051")
+                    && rows.last().is_some_and(|row| row == ":")
+            },
+            {
+                let before = before.clone();
+                move |rows| rows == before.as_slice()
+            },
+        )
+        .await;
     let body = &first["body"];
     assert_eq!(body["event"], "screen.scroll", "{first}");
     assert_eq!(body["route"], "alternate_scroll", "{first}");
@@ -347,7 +424,19 @@ async fn a_scroll_read_in_less_shows_the_later_lines_and_restores_the_screen() {
     }
     assert_eq!(sidecar.screen().await, before, "the screen after the read");
 
-    let second = sidecar.scroll_read_after_draws(-50).await;
+    let second = sidecar
+        .scroll_read_after_screens(
+            -50,
+            |rows| {
+                rows.first().is_some_and(|row| row == "line 0051")
+                    && rows.last().is_some_and(|row| row == ":")
+            },
+            {
+                let before = before.clone();
+                move |rows| rows == before.as_slice()
+            },
+        )
+        .await;
     assert_eq!(
         second["body"]["text"], body["text"],
         "a second read at the same offset: {second}"
@@ -361,7 +450,7 @@ async fn a_scroll_read_in_less_shows_the_later_lines_and_restores_the_screen() {
     sidecar.type_text("q").await;
 }
 
-/// A program that draws later than the ticks of the test after each input is read at its draw when the ticks follow its draws,
+/// A program that draws later than the ticks of the test after each input is read at its draw when the ticks follow its screen,
 /// as at the display frames of a window: the program on the alternate screen draws `drawn` 0.2 s after the scroll and `ready`
 /// 0.2 s after the restore.
 #[tokio::test]
@@ -377,7 +466,13 @@ async fn a_scroll_read_paced_by_the_draws_reads_a_program_that_draws_late() {
     sidecar
         .screen_until(|rows| rows.first().is_some_and(|row| row == "ready"))
         .await;
-    let read = sidecar.scroll_read_after_draws(1).await;
+    let read = sidecar
+        .scroll_read_after_screens(
+            1,
+            |rows| rows.first().is_some_and(|row| row == "drawn"),
+            |rows| rows.first().is_some_and(|row| row == "ready"),
+        )
+        .await;
     let body = &read["body"];
     assert_eq!(body["route"], "alternate_scroll", "{read}");
     assert_eq!(body["text"][0], "drawn", "{read}");
@@ -402,7 +497,13 @@ async fn a_scroll_read_reads_a_program_that_draws_each_step_in_parts() {
     sidecar
         .screen_until(|rows| rows.first().is_some_and(|row| row == "ready"))
         .await;
-    let read = sidecar.scroll_read_after_draws(1).await;
+    let read = sidecar
+        .scroll_read_after_screens(
+            1,
+            |rows| rows.first().is_some_and(|row| row == "drawn"),
+            |rows| rows.first().is_some_and(|row| row == "ready"),
+        )
+        .await;
     let body = &read["body"];
     assert_eq!(body["route"], "alternate_scroll", "{read}");
     assert_eq!(body["text"][0], "drawn", "{read}");
