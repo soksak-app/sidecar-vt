@@ -227,10 +227,10 @@ struct RequestSender {
 }
 
 impl RequestSender {
-    /// Hands the command to the surface actor. An actor that has ended, such as the actor of a surface whose owned
-    /// session ended, refuses only this request: the error reply goes to its surface and the connection stays, so the
-    /// other surfaces of the connection keep their sidecar. `Err` means only that the output of the connection has
-    /// closed.
+    /// Hands the command to the surface actor. An actor that has ended, which only a failure of the actor ends before the
+    /// close of its surface (docs/spec/vt-core.md#ended-surface), refuses only this request: the error reply goes to its
+    /// surface and the connection stays, so the other surfaces of the connection keep their sidecar. `Err` means only that
+    /// the output of the connection has closed.
     async fn send(&self, command: SurfaceCommand) -> Result<(), ()> {
         self.request.enter(RequestStage::SurfaceQueue);
         if self
@@ -257,9 +257,9 @@ impl RequestSender {
     }
 
     /// Hands a drawing state to the surface actor. The drawing state of a surface is a fact of its tab, which the host sets
-    /// after the session of the tab ended as well (core docs/spec/native-surfaces.md), so a drawing state for an actor that
-    /// ended after its session changes nothing and answers nothing; the sidecar records it as `sidecar.vt.drawing.ended`.
-    /// Every other request of an ended actor is refused as `send` refuses it. `Err` means only that the output of the
+    /// whatever happened to the actor of the surface (core docs/spec/native-surfaces.md), so a drawing state for an actor that
+    /// a failure ended changes nothing and answers nothing; the sidecar records it as `sidecar.vt.drawing.ended`. Every other
+    /// request of such an actor is refused as `send` refuses it. `Err` means only that the output of the
     /// connection has closed.
     async fn send_drawing(
         &self,
@@ -742,8 +742,7 @@ async fn close_surface_actor(
                     "surface actor ended before it answered {operation}"
                 )),
             },
-            // The actor ended before the close: after the end of the session of its surface it ended normally and the close
-            // has nothing left to do; an end by a panic is the failure that the join below reports.
+            // The actor ended before the close, which only a failure does: the join below reports it.
             Err(_) => Ok(()),
         };
         let joined = match actor {
@@ -1582,9 +1581,11 @@ enum SurfaceCommand {
     ProgramStatusRead,
     /// Reads the process list of the session (core docs/spec/process-list.md#request).
     ProcessList,
+    /// `restart` starts a new session in a surface whose session ended (docs/spec/vt-core.md#ended-surface).
     Open {
         image: Option<String>,
         request: ShellRequest,
+        restart: bool,
     },
     Reconnect,
     /// `messages.register` with its absolute folder (core docs/spec/messaging.md#registered-folder).
@@ -2594,6 +2595,10 @@ async fn send_processes(
                     return true;
                 }
             }
+            // The I/O task closes the master after the reaping of the child and before it sends the last output of the session,
+            // so a read after that output fails while the session ends: it reports nothing, and the list stays that of the last
+            // read (docs/spec/vt-core.md#ended-surface).
+            Err(_) if session_port.child_reaped(session_id) == Ok(true) => return true,
             Err(reason) => {
                 sent.list = None;
                 if sent.failure.as_deref() != Some(reason.as_str()) {
@@ -3151,9 +3156,12 @@ fn image_detach_refusal(
     Some(json!({"surface": surface, "body": {"image": {"detached": detached}}}))
 }
 
+/// Sends the state of the session `session_id` at the grid of the image. `ended` states that the session ended and the surface
+/// shows its last screen (docs/spec/vt-core.md#ended-surface).
 async fn send_state(
     surface_id: &str,
     session_id: &str,
+    ended: bool,
     cols: u16,
     rows: u16,
     state: &ImageState,
@@ -3162,7 +3170,7 @@ async fn send_state(
     let response = json!({
         "surface": surface_id,
         "body": {
-            "event": "state", "sessionId": session_id, "cols": cols, "rows": rows,
+            "event": "state", "sessionId": session_id, "ended": ended, "cols": cols, "rows": rows,
             "cursor": {"col": 0, "row": 0},
             "cellWidth": state.metrics.cell_width / state.scale,
             "cellHeight": state.metrics.cell_height / state.scale
@@ -3418,6 +3426,8 @@ struct ReplayInputs {
     /// The inputs before the session existed: the event and its fields with `sequence`. They are
     /// recorded when it opens.
     deferred: Vec<(&'static str, Value)>,
+    /// The session of the surface ended: the inputs that change its engine until a new session starts are kept for no session.
+    ended: bool,
 }
 
 impl ReplayInputs {
@@ -3427,6 +3437,7 @@ impl ReplayInputs {
             sequence: 0,
             pending_writes: VecDeque::new(),
             deferred: Vec::new(),
+            ended: false,
         }
     }
 
@@ -3436,6 +3447,7 @@ impl ReplayInputs {
         fields["sequence"] = json!(self.sequence);
         match session {
             Some(session) => self.record(session, event, &fields),
+            None if self.ended => {}
             None => self.deferred.push((event, fields)),
         }
     }
@@ -3467,6 +3479,18 @@ impl ReplayInputs {
             "sidecar.vt.resize",
             json!({"rows": rows, "cols": cols}),
         );
+    }
+
+    /// The session of the surface ended. The inputs that change its engine until a new session starts belong to no session that
+    /// starts on a new engine, so they are neither recorded nor kept (docs/spec/vt-core.md#ended-surface).
+    fn session_ended(&mut self) {
+        self.ended = true;
+        self.deferred.clear();
+    }
+
+    /// A new session starts on a new engine after the end of the session.
+    fn start_again(&mut self) {
+        self.ended = false;
     }
 
     /// The session exists: the inputs before it are recorded.
@@ -3682,6 +3706,15 @@ impl ReplayInputs {
                 .await
                 .is_ok(),
             (AfterWrite::EngineReply(_, _), Ok(())) | (AfterWrite::Scroll(_, _), Ok(())) => true,
+            // A reply of the engine to a program that exited has no reader: the output of its last queries reaches the engine
+            // after the reaping of the child, which completes the write with `child exited`, or after the end of the session,
+            // whose writer is closed. The record above keeps the result, and the end of the session follows
+            // (docs/spec/vt-core.md#ended-surface).
+            (AfterWrite::EngineReply(_, _), Err(error))
+                if error == "child exited" || error == "session writer is closed" =>
+            {
+                true
+            }
             (AfterWrite::EngineReply(sink, surface), Err(error)) => sink
                 .reply(json!({"surface": surface, "body": {"error": "engine response write failed", "reason": error}}))
                 .await
@@ -4273,7 +4306,7 @@ async fn open_if_configured(
             *session_id = Some(sid.clone());
             state.session = Some(sid.clone());
             inputs.opened(&sid);
-            if !send_state(surface_id, &sid, cols, rows, state, output_tx).await {
+            if !send_state(surface_id, &sid, false, cols, rows, state, output_tx).await {
                 return false;
             }
             let screen = engine.screen();
@@ -4462,6 +4495,13 @@ async fn answer_message_waits(
     true
 }
 
+/// The refusal of a request that needs the program of the session, on a surface whose session ended
+/// (docs/spec/vt-core.md#ended-surface). `request` is the refused request.
+fn session_ended_refusal(surface_id: &str, request: Value) -> Value {
+    json!({"surface": surface_id, "body": {"error": "sessionEnded",
+        "reason": format!("the session of surface {surface_id} has ended"), "request": request}})
+}
+
 async fn surface_task(
     surface_id: String,
     log: Events,
@@ -4501,6 +4541,10 @@ async fn surface_task(
         }
     };
     let mut daemon_events_rx = session_port.get_events().await;
+    // The port of the surface itself, and its events while the surface shows an owned session, which a session that starts after
+    // the end of that owned session receives again.
+    let own_port = session_port.clone();
+    let mut own_events: Option<mpsc::Receiver<DaemonEvent>> = None;
     // Whether this surface shows an owned session that it attached. Such a session is closed by its owner, not by the surface.
     let mut attached = false;
     // The name of the owned session that this surface attached, which a repeated attach of the same session answers again.
@@ -4573,26 +4617,70 @@ async fn surface_task(
     let mut sync_deadline: Option<Instant> = None;
     // The time of the last input or paste, which starts the input window.
     let mut last_input: Option<Instant> = None;
-    // The session ended, and the surface ends when the screen that waits for its frame is drawn.
-    let mut session_ended = false;
+    // The session that ended, whose last screen the engine holds until the surface closes or a new session starts in it, and
+    // whether its exit event waits for the frame of that screen (docs/spec/vt-core.md#ended-surface).
+    let mut ended_session: Option<String> = None;
+    let mut exit_pending = false;
     // The bytes queued while the session holds its reads.
     let mut held_input: Option<usize> = None;
 
+    // Leaves the ended session for a new session of the surface. The PTY entry of the ended session closes, unless the owner of
+    // an owned session closed it, and the new session starts on a new engine, so no screen, mode, kept row or inline image of the
+    // ended session reaches it (docs/spec/vt-core.md#ended-surface).
+    macro_rules! leave_ended_session {
+        () => {
+            if let Some(ended) = ended_session.take() {
+                if !attached && let Err(error) = session_port.close(&ended).await {
+                    log.record_error(
+                        &format!("surface {surface_id}"),
+                        format!("close the ended session {ended}: {error}"),
+                    );
+                }
+                engine = engine_factory();
+                crate::engine_trace::record(&log, &surface_id, || "reset".to_string());
+                inputs.start_again();
+                inputs.set_theme(engine.as_mut(), None, current_theme);
+                if let Some(state) = image_state.as_mut() {
+                    state.inline_images.clear();
+                    if let Err(error) = set_engine_metrics(&mut engine, state) {
+                        log.record_error("invalid renderer metrics", error);
+                    }
+                }
+                preserved_inline_images.clear();
+                multipart = None;
+                status = SessionStatus::default();
+                processes_sent = ProcessesSent::default();
+                for refusal in process_watch.clear() {
+                    log.record_error("processes", refusal);
+                }
+                line_guard = guard::LineGuard::default();
+                sync_deadline = None;
+                mouse_gesture = false;
+                mouse_gesture_motion = false;
+                mouse_cell = None;
+                recorded_mouse_modes = wheel_modes(&Modes::default());
+                last_cursor_frame = None;
+                // The page holds the alternate state of the ended session.
+                alternate_sent = None;
+            }
+        };
+    }
+
     loop {
-        if session_ended
+        if exit_pending
             && sync_deadline.is_none()
             && image_state
                 .as_ref()
                 .is_none_or(|state| !state.dirty || !state.drawing)
         {
+            exit_pending = false;
             if output_tx
                 .send(json!({"surface": surface_id, "body": {"event": "exit"}}).to_string())
                 .await
                 .is_err()
             {
-                // The output channel has closed, so this exits as it is
+                return;
             }
-            break;
         }
         let blink_change = image_state
             .as_ref()
@@ -4724,7 +4812,7 @@ async fn surface_task(
                     None => output_tx.clone(),
                 };
                 match cmd {
-                    SurfaceCommand::Open { image, request } => {
+                    SurfaceCommand::Open { image, request, restart } => {
                         // An open without image for a surface that was opened with an image or
                         // holds a configured image comes from a second owner of the surface. It
                         // would make the surface headless while its image stays shown, so the
@@ -4740,8 +4828,43 @@ async fn surface_task(
                             if output_tx.reply(response).await.is_err() { return; }
                             continue;
                         }
+                        if restart && session_id.is_some() {
+                            let response = json!({"surface": surface_id, "body": {"error": "sessionRunning",
+                                "reason": format!("surface {surface_id} holds a running session; restart starts a session only after its session ended")}});
+                            if output_tx.reply(response).await.is_err() { return; }
+                            continue;
+                        }
                         if image.is_some() {
                             image_owner_revision = image_owner_revision.saturating_add(1);
+                        }
+                        // The open of a page that starts on a surface whose session ended, such as after a reload of its view or
+                        // a restart of the application, starts no session: it is answered with the end, and a configure draws
+                        // the last screen. Only an open with `restart` starts the next session.
+                        if ended_session.is_some() && !restart {
+                            requested_image = image;
+                            headless = requested_image.is_none();
+                            record_surface_mode(&log, &surface_id, headless, "open");
+                            if !exit_pending && output_tx.reply(json!({"surface": surface_id, "body": {"event": "exit"}})).await.is_err() { return; }
+                            alternate_sent = Some(AlternateRows::default());
+                            if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
+                            continue;
+                        }
+                        let restarted = ended_session.is_some();
+                        if restarted {
+                            if exit_pending {
+                                exit_pending = false;
+                                if output_tx.send(json!({"surface": surface_id, "body": {"event": "exit"}}).to_string()).await.is_err() { return; }
+                            }
+                            leave_ended_session!();
+                            // A surface whose owned session ended opens its own session with its own port again.
+                            if attached {
+                                attached = false;
+                                attached_session = None;
+                                session_port = own_port.clone();
+                                if let Some(events) = own_events.take() {
+                                    daemon_events_rx = events;
+                                }
+                            }
                         }
                         open_requested = true;
                         requested_image = image;
@@ -4758,8 +4881,11 @@ async fn surface_task(
                             return;
                         }
                         // The page that opens holds the primary screen, also when it starts again on a surface that the
-                        // service kept, so it receives the current state when that differs.
-                        alternate_sent = Some(AlternateRows::default());
+                        // service kept, so it receives the current state when that differs; the page of a restart holds the
+                        // state of the ended session, which leave_ended_session forgot.
+                        if !restarted {
+                            alternate_sent = Some(AlternateRows::default());
+                        }
                         if session_id.is_some() && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
                     }
                     SurfaceCommand::MessagesRegister { folder } => {
@@ -4833,7 +4959,13 @@ async fn surface_task(
                         screens.forget();
                         // Nor is the state of the alternate screen that it holds known, so it receives the current one.
                         alternate_sent = None;
-                        if session_id.is_some() && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
+                        if (session_id.is_some() || ended_session.is_some()) && !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
+                        // The reconnected client learns that the session of the surface ended; its exit event waits for the
+                        // frame of the last screen otherwise.
+                        if ended_session.is_some() && !exit_pending
+                            && output_tx.send(json!({"surface": surface_id, "body": {"event": "exit"}}).to_string()).await.is_err() {
+                            return;
+                        }
                         if !headless
                             && let Some(session_id) = session_id.as_deref() {
                             let response = json!({
@@ -5073,7 +5205,7 @@ async fn surface_task(
                         state.frame_wanted = false;
                         // The region draws again: the screen that changed while it did not is drawn
                         // and sent once. A frame in flight draws it after its answer.
-                        if next && state.dirty && !state.pending_draw && session_id.is_some() {
+                        if next && state.dirty && !state.pending_draw && (session_id.is_some() || ended_session.is_some()) {
                             let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
                             if !present_screen(&surface_id, screen, state, &output_tx, "drawing", &log, inputs.sequence).await {
                                 return;
@@ -5178,7 +5310,17 @@ async fn surface_task(
                                 let response = json!({"surface": surface_id,
                                     "body": {"error": format!("Resize failed: {error}")}});
                                 if output_tx.reply(response).await.is_err() { return; }
-                            } else if !send_state(&surface_id, sid, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                            } else if !send_state(&surface_id, sid, false, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                                return;
+                            }
+                            let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
+                            if !present_screen(&surface_id, screen, image_state.as_mut().unwrap(), &output_tx, "resize", &log, inputs.sequence).await {
+                                return;
+                            }
+                        } else if let Some(sid) = ended_session.as_ref() {
+                            // The surface of an ended session draws its last screen at the grid of the image; no PTY remains to
+                            // resize.
+                            if !send_state(&surface_id, sid, true, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
                                 return;
                             }
                             let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
@@ -5197,7 +5339,8 @@ async fn surface_task(
                             if read.reply.reply(response).await.is_err() { return; }
                         }
                         last_input = Some(Instant::now());
-                        let modes = engine.modes();
+                        // No program reads the modes of an ended session: its keys and focus reports are not encoded for them.
+                        let modes = if ended_session.is_some() { Modes::default() } else { engine.modes() };
                         let mut next_focused = focused;
                         let mut bytes = Vec::new();
                         let encoding = (|| -> Result<(), String> {
@@ -5223,6 +5366,10 @@ async fn surface_task(
                         if let Err(error) = encoding {
                             let response = json!({"surface": surface_id, "body": {"error": "invalidParams", "reason": error}});
                             if output_tx.reply(response).await.is_err() { return; }
+                            continue;
+                        }
+                        if !bytes.is_empty() && ended_session.is_some() {
+                            if output_tx.reply(session_ended_refusal(&surface_id, request)).await.is_err() { return; }
                             continue;
                         }
                         if !bytes.is_empty() && session_id.is_none() {
@@ -5341,6 +5488,11 @@ async fn surface_task(
                                 }
                             };
                             if !inputs.write(&session_port, sid, &bytes, &cids, AfterWrite::Paste(output_tx.clone(), json!(surface_id))).await { return; }
+                        } else if ended_session.is_some() {
+                            let response = session_ended_refusal(&surface_id, json!({"operation": "paste", "text": text}));
+                            if output_tx.reply(response).await.is_err() {
+                                return;
+                            }
                         } else {
                             let response = json!({
                                 "surface": surface_id,
@@ -5356,7 +5508,8 @@ async fn surface_task(
                             let response = scroll_read_error(&surface_id, "scrollReadInterrupted", "the mouse request of the person reached the session during the scroll read".to_string());
                             if read.reply.reply(response).await.is_err() { return; }
                         }
-                        let modes = engine.modes();
+                        // No program receives the mouse reports of an ended session, so a press selects text.
+                        let modes = if ended_session.is_some() { Modes::default() } else { engine.modes() };
                         let cell = match image_state.as_ref()
                             .ok_or_else(|| "mouse image is not configured".to_string())
                             .and_then(|state| state.selection_cell(x, y)) {
@@ -5481,6 +5634,7 @@ async fn surface_task(
                                 }}),
                                 Err(error) => json!({"surface": surface_id, "body": {"error": error, "request": request}}),
                             },
+                            None if ended_session.is_some() => session_ended_refusal(&surface_id, request),
                             None => json!({"surface": surface_id, "body": {"error": "Session not open", "request": request}}),
                         };
                         if output_tx.reply(response).await.is_err() { return; }
@@ -5497,6 +5651,7 @@ async fn surface_task(
                                     "exit": current.exit,
                                 }})
                             }
+                            None if ended_session.is_some() => session_ended_refusal(&surface_id, json!({"operation": "shell.state.read"})),
                             None => json!({"surface": surface_id, "body": {"error": "Session not open", "request": {"operation": "shell.state.read"}}}),
                         };
                         if output_tx.reply(response).await.is_err() { return; }
@@ -5508,6 +5663,7 @@ async fn surface_task(
                                 body["event"] = Value::from("program.status.current");
                                 json!({"surface": surface_id, "body": body})
                             }
+                            None if ended_session.is_some() => session_ended_refusal(&surface_id, json!({"operation": "program.status.read"})),
                             None => json!({"surface": surface_id, "body": {"error": "Session not open", "request": {"operation": "program.status.read"}}}),
                         };
                         if output_tx.reply(response).await.is_err() { return; }
@@ -5520,6 +5676,8 @@ async fn surface_task(
                                 Ok(measurement) => json!({"surface": surface_id, "body": {"event": "pty.pending", "pending": measurement.pending, "written": measurement.written}}),
                                 Err(error) => json!({"surface": surface_id, "body": {"event": "pty.pending", "error": error}}),
                             },
+                            None if ended_session.is_some() => json!({"surface": surface_id, "body": {"event": "pty.pending", "error": "sessionEnded",
+                                "reason": format!("the session of surface {surface_id} has ended")}}),
                             None => json!({"surface": surface_id, "body": {"event": "pty.pending", "error": "Session not open"}}),
                         };
                         if output_tx.reply(response).await.is_err() { return; }
@@ -5605,7 +5763,8 @@ async fn surface_task(
                             let response = scroll_read_error(&surface_id, "scrollReadInterrupted", "the scroll request of the person reached the session during the scroll read".to_string());
                             if read.reply.reply(response).await.is_err() { return; }
                         }
-                        let modes = engine.modes();
+                        // No program receives the wheel of an ended session, so the wheel moves the viewport.
+                        let modes = if ended_session.is_some() { Modes::default() } else { engine.modes() };
                         // Applies, in this order: mouse reporting unless Shift is held, the alternate
                         // scroll of the alternate screen, and the viewport of the primary screen.
                         let route = record_wheel(&log, &surface_id, lines, col, row, shift, &modes);
@@ -5645,8 +5804,8 @@ async fn surface_task(
                         inputs.set_theme(engine.as_mut(), session_id.as_deref(), theme);
                         // The engine answers a theme change with the color scheme report of a
                         // program that set mode 2031, which reaches the program after the theme
-                        // input (docs/spec/terminal-protocols.md#vendor-contracts).
-                        if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, true).await { return; }
+                        // input (docs/spec/terminal-protocols.md#vendor-contracts); an ended session has no program to answer.
+                        if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, ended_session.is_none()).await { return; }
                         if let Some(state) = image_state.as_mut() {
                             state.theme = theme;
                             if state.pending_draw {
@@ -5706,9 +5865,12 @@ async fn surface_task(
                                 if let Err(error) = session_port.resize(sid, cols, rows).await {
                                     let response = json!({"surface": surface_id, "body": {"error": format!("Resize failed: {error}")}});
                                     if output_tx.reply(response).await.is_err() { return; }
-                                } else if !send_state(&surface_id, sid, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                                } else if !send_state(&surface_id, sid, false, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
                                     return;
                                 }
+                            } else if let Some(sid) = ended_session.as_ref()
+                                && !send_state(&surface_id, sid, true, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                                return;
                             }
                             let state = image_state.as_mut().unwrap();
                             if state.pending_draw {
@@ -5777,7 +5939,7 @@ async fn surface_task(
                         if let Err(error) = engine.resolve_clipboard(request_id, &text) {
                             let response = json!({"surface": surface_id, "body": {"error": error}});
                             if output_tx.reply(response).await.is_err() { return; }
-                        } else if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, true, &mut image_state, &mut multipart, &mut status, true).await {
+                        } else if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, true, &mut image_state, &mut multipart, &mut status, ended_session.is_none()).await {
                             return;
                         }
                     }
@@ -5813,7 +5975,7 @@ async fn surface_task(
                             Some("a scroll read is running")
                         } else if image_state.is_none() {
                             Some("a scroll read needs the display frames of an image region")
-                        } else if session_id.is_none() {
+                        } else if session_id.is_none() && ended_session.is_none() {
                             Some("a scroll read needs an open session")
                         } else {
                             None
@@ -5823,7 +5985,8 @@ async fn surface_task(
                             if output_tx.reply(response).await.is_err() { return; }
                             continue;
                         }
-                        let modes = engine.modes();
+                        // The scroll of an ended session moves the viewport, as its wheel does.
+                        let modes = if ended_session.is_some() { Modes::default() } else { engine.modes() };
                         let route = WheelRoute::of(&modes, false);
                         let screen = engine.screen();
                         let first = screen_text(&screen);
@@ -5908,7 +6071,8 @@ async fn surface_task(
                         if let Some(state) = image_state.take() {
                             release_image_state(&surface_id, state);
                         }
-                        let closed = match session_id.as_deref().filter(|_| !attached) {
+                        // The first close after the end of a session closes its PTY entry (docs/spec/vt-core.md#pty-output-and-input).
+                        let closed = match session_id.as_deref().or(ended_session.as_deref()).filter(|_| !attached) {
                             Some(sid) => session_port
                                 .close(sid)
                                 .await
@@ -5942,6 +6106,15 @@ async fn surface_task(
                         }
                         match crate::owned_sessions::attach(&registry.owned, &session, &surface_id, image_state.as_ref().map(|state| (state.metrics.cell_width, state.metrics.cell_height)), own, &log).await {
                             Ok(attachment) => {
+                                // The attach of a surface whose session ended starts the next session of the surface on a new
+                                // engine; the page holds the alternate state of the ended session.
+                                let after_end = ended_session.is_some();
+                                leave_ended_session!();
+                                if own_events.is_none() {
+                                    own_events = Some(std::mem::replace(&mut daemon_events_rx, attachment.events));
+                                } else {
+                                    daemon_events_rx = attachment.events;
+                                }
                                 engine.resize(attachment.columns, attachment.rows);
                                 inputs.resized(Some(&attachment.pty), attachment.rows, attachment.columns);
                                 inputs.opened(&attachment.pty);
@@ -5950,7 +6123,6 @@ async fn surface_task(
                                 starts_shell = attachment.starts_shell;
                                 attached = true;
                                 attached_session = Some(session.clone());
-                                daemon_events_rx = attachment.events;
                                 log.emit_for(
                                     Level::Info,
                                     "sidecar.vt.surface_attached",
@@ -5961,7 +6133,9 @@ async fn surface_task(
                                 if output_tx.reply(response).await.is_err() { return; }
                                 // The view that attaches holds the primary screen; the output of the attach, which draws the
                                 // screen of the session, sends the state when it differs.
-                                alternate_sent = Some(AlternateRows::default());
+                                if !after_end {
+                                    alternate_sent = Some(AlternateRows::default());
+                                }
                             }
                             Err(error) => {
                                 let response = json!({"surface": surface_id, "body": {"error": error}});
@@ -6010,7 +6184,7 @@ async fn surface_task(
                         }
                     }
                     SurfaceCommand::ConnectionEnded => {
-                        if let Some(sid) = session_id.as_deref().filter(|_| !attached)
+                        if let Some(sid) = session_id.as_deref().or(ended_session.as_deref()).filter(|_| !attached)
                             && let Err(error) = session_port.close(sid).await {
                                 let response = json!({
                                     "surface": surface_id,
@@ -6034,7 +6208,7 @@ async fn surface_task(
                             }
                             state.frame_wanted = false;
                             if tick.get("generation").and_then(Value::as_u64) == Some(state.generation)
-                                && session_id.is_some()
+                                && (session_id.is_some() || ended_session.is_some())
                                 && state.dirty
                                 && !state.pending_draw
                                 && state.drawing
@@ -6183,14 +6357,27 @@ async fn surface_task(
                                 image_state = Some(new_state);
                                 headless = false;
                                 record_surface_mode(&log, &surface_id, headless, "configure");
-                                if let Some(sid) = session_id.as_ref() {
-                                    if let Err(error) = session_port.resize(sid, cols, rows).await {
-                                        let response = json!({"surface": surface_id,
-                                            "body": {"error": format!("Resize failed: {error}")}});
-                                        if output_tx.reply(response).await.is_err() { return; }
-                                    } else if !send_state(&surface_id, sid, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
-                                        return;
+                                let shown = match (session_id.as_ref(), ended_session.as_ref()) {
+                                    (Some(sid), _) => {
+                                        if let Err(error) = session_port.resize(sid, cols, rows).await {
+                                            let response = json!({"surface": surface_id,
+                                                "body": {"error": format!("Resize failed: {error}")}});
+                                            if output_tx.reply(response).await.is_err() { return; }
+                                        } else if !send_state(&surface_id, sid, false, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                                            return;
+                                        }
+                                        true
                                     }
+                                    // The surface of an ended session draws its last screen; no PTY remains to resize.
+                                    (None, Some(sid)) => {
+                                        if !send_state(&surface_id, sid, true, cols, rows, image_state.as_ref().unwrap(), &output_tx).await {
+                                            return;
+                                        }
+                                        true
+                                    }
+                                    (None, None) => false,
+                                };
+                                if shown {
                                     let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
                                     if !present_screen(&surface_id, screen, image_state.as_mut().unwrap(), &output_tx, "image", &log, inputs.sequence).await {
                                         return;
@@ -6287,7 +6474,20 @@ async fn surface_task(
                                 {
                                     return;
                                 }
-                                session_ended = true;
+                                // The surface keeps its actor, its engine and its image until its close: it draws the last
+                                // screen of the session and refuses what needs the program (docs/spec/vt-core.md#ended-surface).
+                                ended_session = session_id.take();
+                                inputs.session_ended();
+                                exit_pending = true;
+                                open_requested = false;
+                                held_input = None;
+                                if attached {
+                                    // The owner closed the PTY of an owned session; the ended session is attached no more.
+                                    attached_session = None;
+                                }
+                                for refusal in process_watch.clear() {
+                                    log.record_error("processes", refusal);
+                                }
                                 if let Some(state) = image_state.as_mut()
                                     && state.dirty && !state.pending_draw && state.drawing {
                                         let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
@@ -7077,6 +7277,17 @@ where
                                         continue;
                                     }
                                 };
+                                let restart = match body.get("restart") {
+                                    None => false,
+                                    Some(Value::Bool(restart)) => *restart,
+                                    Some(_) => {
+                                        let response = json!({"surface": surface_id, "body": {"error": "invalidParams", "reason": "open restart must be a boolean"}});
+                                        if reply_tx.reply(response).await.is_err() {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                };
                                 let request = ShellRequest {
                                     shell,
                                     program,
@@ -7085,7 +7296,11 @@ where
                                     surface: surface_id.clone(),
                                 };
                                 if tx
-                                    .send(SurfaceCommand::Open { image, request })
+                                    .send(SurfaceCommand::Open {
+                                        image,
+                                        request,
+                                        restart,
+                                    })
                                     .await
                                     .is_err()
                                 {

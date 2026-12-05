@@ -1,5 +1,6 @@
 # Changelog
 
+- S298: A surface whose session ended keeps its actor and its last screen until its close: a configure draws that screen with a `state` of `ended: true`, input that needs the program is answered `sessionEnded`, an `open` answers `{event: "exit"}`, `open {restart: true}` or an `attach` starts the next session in the same surface on a new engine, a reconnect attaches to it and sends `exit`, and its close closes the PTY entry of the ended session. Verification: Red of `ended_surface_test` and two owned session tests (`surface s1 has no live session: its surface actor has ended`), then Green and `make test`.
 - S297: The version is 0.0.53, so the release run publishes S296.
 - S296: The sidecar sends the event `alternate` with the state of the alternate screen after each output that changes it and at each open, repeated attach and reconnect of the page, also while the region draws no frame and for a surface without image, so `terminal.session` follows the screen that the engine shows.
 - S278: Version 0.0.52 is released with the darwin-arm64 and linux-x64 release files of S277.

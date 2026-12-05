@@ -81,7 +81,7 @@
           "hidden"
         ]
       },
-      "description": "A drawing state of the image name reached a surface whose actor ended after its session; the drawing state of a tab is a fact of the tab that the host sets after the session ended, so the sidecar changes nothing and answers nothing. The line names the surface."
+      "description": "A drawing state of the image name reached a surface whose actor a failure ended; the drawing state of a tab is a fact of the tab that the host sets whatever happened to its actor, so the sidecar changes nothing and answers nothing. The line names the surface."
     },
     "sidecar.vt.input_routed": {
       "layer": "sidecar",

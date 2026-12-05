@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S298: session이 끝난 표면은 close까지 actor와 마지막 화면을 지닌다. configure는 `ended: true`인 `state`와 함께 그 화면을 그리고, 프로그램이 필요한 입력은 `sessionEnded`로 답하며, `open`은 `{event: "exit"}`로 답하고, `open {restart: true}`나 `attach`는 같은 표면에서 새 엔진으로 다음 session을 시작하며, reconnect는 거기에 붙어 `exit`를 보내고, close는 끝난 session의 PTY 항목을 닫는다. 확인: `ended_surface_test`와 owned session test 둘의 Red(`surface s1 has no live session: its surface actor has ended`), 그다음 Green과 `make test`.
 - S297: version은 0.0.53이며 release run이 S296을 게시한다.
 - S296: 사이드카는 alternate screen의 상태를 바꾸는 출력마다, 그리고 페이지의 open, 반복 attach, reconnect마다 이벤트 `alternate`를 보낸다. 영역이 frame을 그리지 않는 동안과 image가 없는 표면에서도 보내므로 `terminal.session`이 엔진이 보이는 화면을 따른다.
 - S278: version 0.0.52가 S277의 darwin-arm64와 linux-x64 release 파일로 릴리즈됐다.
