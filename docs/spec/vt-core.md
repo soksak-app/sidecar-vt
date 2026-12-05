@@ -47,6 +47,10 @@ The Rust interface `protocol::screen_line(surface, body)` consumes an owned, nor
 
 The service follows the shared event-log contract. Its 100 ms batch interval bounds the age of a pending batch from the preceding flush; receiving another event does not restart that deadline. Errors and explicit flush requests write pending records immediately. A writer that holds nothing to write waits without a time limit: the next message starts a batch interval. A producer that counts an event that the policy refused, or an event that the queue refused, while the writer waits wakes it with a message in a slot of the queue reserved for requests, so the count is written at the end of that interval.
 
+## Stall watch
+
+The service records a stall of its runtime as the shared event-log contract defines it, and a runtime whose workers all wait for an event cannot be stalled. The park hooks of the runtime count the workers that run. While one runs, the watch thread asks a task of the runtime for a heartbeat every 250 ms and compares the last heartbeat with the clock 250 ms later. When every worker waits, the watch blocks without a time limit until a worker runs again and sends no heartbeat request, unless a stall is open: then it keeps the beat until a heartbeat states the end. The start and the end of a wait of every worker count as heartbeats, so the time of a wait is no lateness, and a stall that ends in a wait ends at the start of that wait.
+
 ## Persistent terminal service
 
 The sections below are the terminal service contract that this repository holds. The service itself is defined by [persistent services](https://github.com/soksak-app/core/blob/main/docs/spec/persistent-services.md); the other core specifications that these sections name are referred to by their names only.

@@ -47,6 +47,10 @@ Rust interface `protocol::screen_line(surface, body)`는 소유한 정규화 scr
 
 Service는 공통 event-log contract를 따른다. 100 ms batch interval은 이전 flush부터 pending batch의 대기 시간을 제한하며 다른 이벤트를 받아도 deadline을 다시 시작하지 않는다. Error 및 명시적 flush 요청은 pending 기록을 즉시 쓴다. 쓸 것이 없는 writer는 시간 제한 없이 기다리며, 다음 메시지가 batch interval을 시작한다. writer가 기다리는 동안 policy가 거부한 이벤트나 queue가 거부한 이벤트를 센 생산자는 요청용으로 예약된 queue 슬롯의 메시지로 writer를 깨우므로, 그 카운트는 그 interval 끝에 쓰인다.
 
+## Stall watch
+
+Service는 공통 event-log contract가 정한 대로 runtime의 stall을 기록하며, 모든 worker가 이벤트를 기다리는 runtime은 stall될 수 없다. Runtime의 park hook이 실행 중인 worker를 센다. 하나라도 실행 중이면 watch thread는 250 ms마다 runtime의 task에 heartbeat를 요청하고, 250 ms 뒤 마지막 heartbeat를 시계와 비교한다. 모든 worker가 기다리면 watch는 worker가 다시 실행될 때까지 시간 제한 없이 막히고 heartbeat 요청을 보내지 않는다. 다만 열린 stall이 있으면 heartbeat가 그 끝을 알릴 때까지 박자를 유지한다. 모든 worker의 대기의 시작과 끝은 heartbeat로 세므로 대기 시간은 지연이 아니며, 대기로 끝나는 stall은 그 대기의 시작에서 끝난다.
+
 ## 영속 터미널 서비스
 
 아래 절은 이 저장소가 가진 터미널 서비스 계약이다. 서비스 자체는 [영속 서비스](https://github.com/soksak-app/core/blob/main/docs/spec/persistent-services.ko.md)가 정의하며, 이 절들이 이름만 드는 다른 core 명세는 이름으로만 가리킨다.
