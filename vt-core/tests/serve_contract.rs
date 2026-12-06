@@ -8446,7 +8446,10 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     acknowledge_image(&mut to_serve, &image_envelope).await;
     // The font change asks the host for a display frame; the host answers that request with its tick.
     let request = next_image_envelope(&mut lines).await;
-    assert!(answer_frame_request(&mut to_serve, &request).await, "{request}");
+    assert!(
+        answer_frame_request(&mut to_serve, &request).await,
+        "{request}"
+    );
     let second_envelope = next_image_envelope(&mut lines).await;
     let second_screen = read_screen(&mut to_serve, &mut lines).await;
     let second_image = &second_envelope["body"]["image"];
@@ -9374,24 +9377,75 @@ async fn send_messaging_request(
         .expect("the request line was not written");
 }
 
-/// Reads the next line of the service that satisfies `matches`; the lines before it are skipped.
-async fn next_line_where<R, F>(lines: &mut tokio::io::Lines<R>, matches: F) -> serde_json::Value
+/// The bound of one wait for a line of the service. It is a hang guard: a wait that expires fails with the event it awaited,
+/// and the test does not rely on the length of the bound.
+const WAIT_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The number of the last lines of the service that a failed wait names.
+const WAIT_CONTEXT_LINES: usize = 8;
+
+/// The milliseconds since the Unix epoch, which the timestamps of the test use.
+fn epoch_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after the Unix epoch")
+        .as_millis()
+}
+
+/// Reads the next line of the service that satisfies `matches`; the lines before it are skipped. `awaited` names the event
+/// that the wait awaits. A wait that expires, or a service that closes its output, fails with `awaited`, the time the wait began,
+/// and the last lines that the service wrote with their arrival times.
+async fn next_line_where<R, F>(
+    lines: &mut tokio::io::Lines<R>,
+    awaited: &str,
+    matches: F,
+) -> serde_json::Value
 where
     R: tokio::io::AsyncBufRead + Unpin,
     F: Fn(&serde_json::Value) -> bool,
 {
+    let began = std::time::Instant::now();
+    let began_at = epoch_millis();
+    let mut context: std::collections::VecDeque<(u128, String)> = std::collections::VecDeque::new();
     loop {
-        let line = lines
-            .next_line()
-            .await
-            .expect("failed to read a sidecar line")
-            .expect("the sidecar closed its output");
+        let remaining = WAIT_BOUND.saturating_sub(began.elapsed());
+        let read = match tokio::time::timeout(remaining, lines.next_line()).await {
+            Ok(read) => read.expect("failed to read a sidecar line"),
+            Err(_) => panic!(
+                "waited {WAIT_BOUND:?} for {awaited}, which began at {began_at} ms; no line of the service matched it. \
+                 The last lines of the service, with their arrival times in ms: {}",
+                describe(&context)
+            ),
+        };
+        let Some(line) = read else {
+            panic!(
+                "the service closed its output while the wait for {awaited} began at {began_at} ms. The last lines, with their arrival times in ms: {}",
+                describe(&context)
+            );
+        };
+        let arrived = epoch_millis();
         let value: serde_json::Value =
             serde_json::from_str(&line).expect("the sidecar line is not JSON");
         if matches(&value) {
             return value;
         }
+        if context.len() == WAIT_CONTEXT_LINES {
+            context.pop_front();
+        }
+        context.push_back((arrived, line));
     }
+}
+
+/// The text of the last lines of the service for a failed wait.
+fn describe(context: &std::collections::VecDeque<(u128, String)>) -> String {
+    if context.is_empty() {
+        return "none".to_string();
+    }
+    context
+        .iter()
+        .map(|(at, line)| format!("[{at}] {line}"))
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// Reads the reply that carries the cids of the request `cid`.
@@ -9399,7 +9453,12 @@ async fn messaging_reply<R: tokio::io::AsyncBufRead + Unpin>(
     lines: &mut tokio::io::Lines<R>,
     cid: &str,
 ) -> serde_json::Value {
-    next_line_where(lines, |value| value["cids"] == serde_json::json!([cid])).await
+    next_line_where(
+        lines,
+        &format!("the reply to the request with cid {cid}"),
+        |value| value["cids"] == serde_json::json!([cid]),
+    )
+    .await
 }
 
 /// Registers `folder` on `surface` and returns the reply of the registration.
@@ -9447,6 +9506,7 @@ fn write_message(folder: &std::path::Path, from: &str, token: &str, text: &[u8])
     std::fs::write(&temporary, text).expect("the temporary file must be written");
     let name = format!("{from}.{token}.txt");
     std::fs::rename(&temporary, folder.join(&name)).expect("the message must be renamed");
+    eprintln!("renamed {name} into the folder at {} ms", epoch_millis());
     name
 }
 
@@ -9456,7 +9516,8 @@ async fn file_event(
     name: &str,
     kind: &str,
 ) -> serde_json::Value {
-    next_line_where(lines, |value| {
+    let awaited = format!("the file.changed event of {kind} of the message {name}");
+    next_line_where(lines, &awaited, |value| {
         value["body"]["event"] == "file.changed"
             && value["body"]["path"] == name
             && value["body"]["kind"] == kind
@@ -9567,7 +9628,10 @@ async fn a_message_renamed_into_the_registered_folder_produces_one_created_event
     let registration = registered["body"]["registration"].clone();
 
     let name = write_message(dir.path(), "sender", "a1", b"hello");
-    let event = next_line_where(&mut lines, |value| value["body"]["event"] == "file.changed").await;
+    let event = next_line_where(&mut lines, "a file.changed event", |value| {
+        value["body"]["event"] == "file.changed"
+    })
+    .await;
     assert_eq!(event["surface"], "s1", "{event}");
     assert_eq!(event["body"]["registration"], registration, "{event}");
     assert_eq!(
@@ -9614,7 +9678,10 @@ async fn a_message_written_in_steps_before_its_rename_is_read_whole() {
     }
     std::fs::rename(&temporary, dir.path().join("sender.steps.txt"))
         .expect("the message must be renamed");
-    let event = next_line_where(&mut lines, |value| value["body"]["event"] == "file.changed").await;
+    let event = next_line_where(&mut lines, "a file.changed event", |value| {
+        value["body"]["event"] == "file.changed"
+    })
+    .await;
     assert_eq!(event["body"]["path"], "sender.steps.txt", "{event}");
     assert_eq!(event["body"]["kind"], "created", "{event}");
     let read = read_messages(&mut to_serve, &mut lines, "s1", "read", 0, &registration).await;
@@ -9648,7 +9715,10 @@ async fn a_message_without_a_sender_is_refused_with_invalid_sender() {
 
     // The next event names the message with a sender; the file without a sender produced none before it.
     let name = write_message(dir.path(), "sender", "b2", b"with sender");
-    let event = next_line_where(&mut lines, |value| value["body"]["event"] == "file.changed").await;
+    let event = next_line_where(&mut lines, "a file.changed event", |value| {
+        value["body"]["event"] == "file.changed"
+    })
+    .await;
     assert_eq!(event["body"]["path"], name.as_str(), "{event}");
     assert_eq!(event["body"]["seq"], 1, "{event}");
 }
@@ -10067,7 +10137,7 @@ async fn removing_the_registered_folder_sends_registration_closed_with_folder_re
     let moved_registration = moved["body"]["registration"].clone();
 
     std::fs::remove_dir_all(&folder).expect("folder must be removed");
-    let event = next_line_where(&mut lines, |value| {
+    let event = next_line_where(&mut lines, "a registration.closed event", |value| {
         value["body"]["event"] == "registration.closed"
     })
     .await;
@@ -10076,7 +10146,7 @@ async fn removing_the_registered_folder_sends_registration_closed_with_folder_re
     assert_eq!(event["body"]["reason"], "folder-removed", "{event}");
 
     std::fs::rename(&renamed, dir.path().join("elsewhere")).expect("folder must be renamed");
-    let event = next_line_where(&mut lines, |value| {
+    let event = next_line_where(&mut lines, "a registration.closed event", |value| {
         value["body"]["event"] == "registration.closed"
     })
     .await;
@@ -10131,7 +10201,7 @@ async fn a_persistent_surface_task_that_panics_is_reported_as_an_error_event() {
         serde_json::json!({"operation": "messages.read", "after": 0}),
     )
     .await;
-    let event = next_line_where(&mut lines, |value| {
+    let event = next_line_where(&mut lines, "an error event of surface s2", |value| {
         value["surface"] == "s2" && value["body"]["event"] == "error"
     })
     .await;
@@ -10213,7 +10283,7 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
     std::fs::write(file.path(), numbered).expect("the numbered lines are written");
     let (mut to_serve, mut lines, _task) = start_messaging_service();
     let directory = open_shell_session(&mut to_serve).await;
-    let first = next_line_where(&mut lines, is_processes).await;
+    let first = next_line_where(&mut lines, "a processes event", is_processes).await;
     let shell = first["body"]["foreground"].clone();
     assert!(shell["pid"].is_i64(), "{shell}");
     assert_eq!(shell["group"], shell["pid"], "{shell}");
@@ -10228,9 +10298,11 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
     );
 
     type_into_session(&mut to_serve, "/bin/sleep 100 &\r").await;
-    let started = next_line_where(&mut lines, |value| {
-        is_processes(value) && sleep_job(value).is_some()
-    })
+    let started = next_line_where(
+        &mut lines,
+        "a processes event that names a sleep job",
+        |value| is_processes(value) && sleep_job(value).is_some(),
+    )
     .await;
     let job = sleep_job(&started).expect("the event names the job");
     let _ends = EndsProcess(job["pid"].as_i64().expect("the job has a pid") as i32);
@@ -10246,9 +10318,11 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
         &format!("/usr/bin/less {}\r", file.path().display()),
     )
     .await;
-    let less = next_line_where(&mut lines, |value| {
-        is_processes(value) && value["body"]["foreground"]["command"] == "/usr/bin/less"
-    })
+    let less = next_line_where(
+        &mut lines,
+        "a processes event with the foreground less",
+        |value| is_processes(value) && value["body"]["foreground"]["command"] == "/usr/bin/less",
+    )
     .await;
     let program = less["body"]["foreground"].clone();
     assert_ne!(program["pid"], shell["pid"], "{program}");
@@ -10281,9 +10355,11 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
     );
 
     type_into_session(&mut to_serve, "q").await;
-    let back = next_line_where(&mut lines, |value| {
-        is_processes(value) && value["body"]["foreground"]["pid"] == shell["pid"]
-    })
+    let back = next_line_where(
+        &mut lines,
+        "a processes event with the foreground back at the shell",
+        |value| is_processes(value) && value["body"]["foreground"]["pid"] == shell["pid"],
+    )
     .await;
     assert_eq!(back["body"]["foreground"], shell, "{back}");
     assert_eq!(
@@ -10303,11 +10379,13 @@ async fn the_process_list_names_less_in_the_foreground_and_a_sleep_job_in_the_ba
 async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_output() {
     let (mut to_serve, mut lines, _task) = start_messaging_service();
     open_shell_session(&mut to_serve).await;
-    next_line_where(&mut lines, is_processes).await;
+    next_line_where(&mut lines, "a processes event", is_processes).await;
     type_into_session(&mut to_serve, "/bin/sleep 100 &\r").await;
-    let started = next_line_where(&mut lines, |value| {
-        is_processes(value) && sleep_job(value).is_some()
-    })
+    let started = next_line_where(
+        &mut lines,
+        "a processes event that names a sleep job",
+        |value| is_processes(value) && sleep_job(value).is_some(),
+    )
     .await;
     let job = sleep_job(&started).expect("the event names the job");
     let pid = job["pid"].as_i64().expect("the job has a pid") as i32;
@@ -10318,9 +10396,13 @@ async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_outpu
         0,
         "the stop signal is sent"
     );
-    let stopped = next_line_where(&mut lines, |value| {
-        is_processes(value) && sleep_job(value).is_some_and(|job| job["state"] == "stopped")
-    })
+    let stopped = next_line_where(
+        &mut lines,
+        "a processes event with the sleep job stopped",
+        |value| {
+            is_processes(value) && sleep_job(value).is_some_and(|job| job["state"] == "stopped")
+        },
+    )
     .await;
     assert_eq!(
         sleep_job(&stopped).expect("the job")["pid"],
@@ -10333,9 +10415,13 @@ async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_outpu
         0,
         "the continue signal is sent"
     );
-    next_line_where(&mut lines, |value| {
-        is_processes(value) && sleep_job(value).is_some_and(|job| job["state"] == "running")
-    })
+    next_line_where(
+        &mut lines,
+        "a processes event with the sleep job running",
+        |value| {
+            is_processes(value) && sleep_job(value).is_some_and(|job| job["state"] == "running")
+        },
+    )
     .await;
 
     assert_eq!(
@@ -10343,9 +10429,11 @@ async fn the_processes_event_follows_the_stop_and_the_end_of_a_job_without_outpu
         0,
         "the kill signal is sent"
     );
-    let ended = next_line_where(&mut lines, |value| {
-        is_processes(value) && value["body"]["background"] == serde_json::json!([])
-    })
+    let ended = next_line_where(
+        &mut lines,
+        "a processes event with no background job",
+        |value| is_processes(value) && value["body"]["background"] == serde_json::json!([]),
+    )
     .await;
     assert!(ended["body"]["foreground"]["pid"].is_i64(), "{ended}");
 }
@@ -10379,7 +10467,7 @@ async fn the_process_list_names_a_setuid_job_whose_process_refuses_its_read() {
     let _ends = EndsProcessOf(pid_file.clone());
     let (mut to_serve, mut lines, _task) = start_messaging_service();
     open_shell_session(&mut to_serve).await;
-    next_line_where(&mut lines, is_processes).await;
+    next_line_where(&mut lines, "a processes event", is_processes).await;
     type_into_session(
         &mut to_serve,
         &format!(
@@ -10388,17 +10476,21 @@ async fn the_process_list_names_a_setuid_job_whose_process_refuses_its_read() {
         ),
     )
     .await;
-    let read = next_line_where(&mut lines, |value| {
-        is_processes(value)
-            && (value["body"]["error"].is_string()
-                || value["body"]["background"].as_array().is_some_and(|jobs| {
-                    jobs.iter().any(|job| {
-                        job["error"]
-                            .as_str()
-                            .is_some_and(|error| error.contains("(os error 1)"))
-                    })
-                }))
-    })
+    let read = next_line_where(
+        &mut lines,
+        "a processes event with the read error of a setuid job",
+        |value| {
+            is_processes(value)
+                && (value["body"]["error"].is_string()
+                    || value["body"]["background"].as_array().is_some_and(|jobs| {
+                        jobs.iter().any(|job| {
+                            job["error"]
+                                .as_str()
+                                .is_some_and(|error| error.contains("(os error 1)"))
+                        })
+                    }))
+        },
+    )
     .await;
     assert_eq!(read["body"]["error"], serde_json::Value::Null, "{read}");
     let job = &read["body"]["background"][0];
