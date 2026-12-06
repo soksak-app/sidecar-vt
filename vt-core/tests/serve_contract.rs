@@ -8583,6 +8583,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
     fault::fail_next_draw();
     let compose = serde_json::json!({
         "surface": "s1",
+        "root": "/tmp",
         "body": {"operation": "input", "actions": [], "preedit": {
             "text": "a",
             "markedRange": {"location": 0, "length": 1},
@@ -8619,6 +8620,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
     // named.
     let short = serde_json::json!({
         "surface": "s1",
+        "root": "/tmp",
         "body": {"operation": "input", "actions": [], "preedit": {
             "text": "b",
             "markedRange": {"location": 0, "length": 1},
