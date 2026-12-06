@@ -545,7 +545,8 @@ fn process_group_members_report_running_and_ended_processes() {
 
 /// `/usr/bin/top` is setuid root, so the system refuses the full BSD information of its process to the user of the
 /// session (core docs/spec/process-list.md#members). The group of a setuid member is read without that check, so the
-/// read of its group succeeds and the member is listed.
+/// read of its group succeeds and the member is listed. The read is of the macOS process table, so the test runs on macOS.
+#[cfg(target_os = "macos")]
 #[test]
 fn process_group_members_read_a_setuid_member() {
     use soksak_sidecar_vt_core::platform::darwin::process_group::{Member, members};
