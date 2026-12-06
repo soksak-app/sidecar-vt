@@ -1710,7 +1710,7 @@ async fn the_attach_and_each_input_of_a_surface_record_the_session_that_they_rea
         .await;
     // The actor handles the requests of a surface in order, so the reply of a repeated attach follows the handling of the input.
     assert_eq!(service.attach("t1", "a2", &session).await["attached"], true);
-    events.flush(REPLY_TIMEOUT).expect("flush the events");
+    events.flush().expect("flush the events");
     let records: Vec<Value> = std::fs::read_dir(&logs)
         .expect("read the folder of the events")
         .flatten()
@@ -2181,7 +2181,7 @@ async fn no_record_holds_a_value_of_the_env_of_an_open() {
         )
         .await;
     service.reply("w1").await;
-    events.flush(REPLY_TIMEOUT).expect("flush the events");
+    events.flush().expect("flush the events");
     let mut records = 0;
     for file in std::fs::read_dir(&logs)
         .expect("read the folder of the events")

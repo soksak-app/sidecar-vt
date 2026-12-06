@@ -79,7 +79,7 @@ async fn served_session() -> Vec<Value> {
                 );
                 to_serve.write_all(tick.as_bytes()).await.unwrap();
             }
-            log.flush(Duration::from_secs(10))
+            log.flush()
                 .expect("flush the writer");
             let lines = read_run_lines(log.path()).expect("read the events");
             let image = lines
@@ -118,8 +118,7 @@ async fn served_session() -> Vec<Value> {
     drop(to_serve);
     reader.await.unwrap();
     task.await.unwrap();
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     let lines = read_run_lines(log.path()).expect("read the events");
     drop(directory);
     lines
@@ -310,7 +309,7 @@ async fn viewed_session() -> Vec<Value> {
                     );
                     to_serve.write_all(tick.as_bytes()).await.unwrap();
                 }
-                log.flush(Duration::from_secs(10))
+                log.flush()
                     .expect("flush the writer");
                 let lines = read_run_lines(log.path()).expect("read the events");
                 let image = lines
@@ -422,8 +421,7 @@ async fn viewed_session() -> Vec<Value> {
     drop(to_serve);
     reader.await.unwrap();
     task.await.unwrap();
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     let lines = read_run_lines(log.path()).expect("read the events");
     drop(directory);
     lines

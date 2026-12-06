@@ -360,8 +360,7 @@ fn every_decision_of_an_input_is_written_to_the_event_log_with_its_rule() {
         Some("rm.recursive-force.root-or-home")
     );
 
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     let lines = read_lines(log.path()).expect("read the file of the events");
     let decisions: Vec<(&str, &str)> = lines
         .iter()

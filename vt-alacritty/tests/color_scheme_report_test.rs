@@ -53,8 +53,7 @@ async fn read_until(
 ) -> Vec<Value> {
     let started = std::time::Instant::now();
     loop {
-        log.flush(Duration::from_secs(10))
-            .expect("flush the writer");
+        log.flush().expect("flush the writer");
         let lines = read_run_lines(log.path()).expect("read the events");
         let image = events(&lines, "sidecar.vt.frame")
             .iter()

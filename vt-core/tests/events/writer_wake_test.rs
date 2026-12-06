@@ -57,8 +57,7 @@ fn an_idle_writer_does_not_wake() {
     let events = TestEvents::new();
     let log = events.handle();
     // The flush writes the events of the start, the policy and the start of its watch, so nothing is pending after it.
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     let before = log.writer_wakes();
     std::thread::sleep(INTERVAL * 10);
     assert_eq!(
@@ -72,8 +71,7 @@ fn an_idle_writer_does_not_wake() {
 #[test]
 fn a_count_at_the_gate_wakes_a_sleeping_writer() {
     let (log, _directory) = writer(Policy::default(), 16 << 20);
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     std::thread::sleep(INTERVAL * 5);
     assert!(
         !log.gate(Class::Io, Level::Debug),
@@ -94,8 +92,7 @@ fn a_loss_wakes_a_sleeping_writer() {
             policy.with(class, Some(Level::Trace))
         });
     let (log, _directory) = writer(every_level, 64);
-    log.flush(Duration::from_secs(10))
-        .expect("flush the writer");
+    log.flush().expect("flush the writer");
     std::thread::sleep(INTERVAL * 5);
     assert!(
         !log.emit(
