@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S327: version은 0.0.55이며 release run이 0.0.54 이후의 작업을 게시한다. image 없는 surface의 program state와 activity(S306, S312, S313), owned session의 화면 watch(S310), owned session `read`의 행별 cell(S324), attach된 surface가 session과 공유하는 program status(S321), 요청에 답하는 `screen.read`(S309), shell 설정 옆의 program open(S307), 실행 중인 session의 hidden open(S304), session의 window에서 여는 주소(S305), root 없는 message의 거부(S320), setuid program이 있는 group의 member 읽기(S225), idle event writer, stall watch, timer 이유, scroll read tick(S308, S311, S314, S317), 시작 때 설치하는 stop handler(S322)다.
 - S324: owned session의 `read`는 `{from, rows, cells, cursor}`로 응답한다. `cells`는 보이는 각 행을 `dim`과 다른 속성을 가진 cell로 `screen.rows`의 행과 같은 형태로 주므로, owner는 빈 입력 줄의 dim 텍스트를 입력한 텍스트와 구별한다. 범위 read는 그대로이다.
 - S323: main push는 검사만 실행한다. 사람이 `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`으로 release를 시작한다.
 - S322: 서비스는 SIGTERM과 SIGINT의 handler를 start record보다 먼저 설치하므로, 설정 중의 stop 요청도 정리 경로를 거쳐 서비스를 끝낸다. 서비스는 stop과 end를 기록하고 endpoint와 socket 폴더를 지우며 event를 flush한다. 종료 때의 flush는 writer의 응답이나 끝을 시간 한도 없이 기다린다.
