@@ -527,6 +527,19 @@ impl Service {
             .to_string()
     }
 
+    /// Asks the `sessions` operation of the connection, a line without `surface`, and returns its answer.
+    async fn sessions_answer(&mut self) -> Value {
+        let line = json!({"operation": "sessions", "request": "sessions-1", "root": "/project"});
+        self.to_serve
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .expect("the request line was not written");
+        self.line_where("the answer of sessions", |value| {
+            value["operation"] == "sessions"
+        })
+        .await
+    }
+
     /// Attaches `surface` to `session`.
     async fn attach(&mut self, surface: &str, cid: &str, session: &str) -> Value {
         self.send(
@@ -625,7 +638,10 @@ async fn ending_the_view_detaches_and_keeps_the_session_open() {
         .await;
     assert_eq!(service.reply("c2").await["session"], session.as_str());
     let attached = service.attach("t2", "a2", &session).await;
-    assert_eq!(attached["attached"], true, "the attach after the close of t1 was refused: {attached}");
+    assert_eq!(
+        attached["attached"], true,
+        "the attach after the close of t1 was refused: {attached}"
+    );
 }
 
 #[tokio::test]
@@ -2405,4 +2421,144 @@ async fn the_end_of_the_connection_releases_the_watch() {
         Vec::<&Value>::new(),
         "the watch of the ended connection sent session.screen on the new connection"
     );
+}
+
+// A surface that attaches to an owned session after the session reported its program state reads the records of that session
+// (core docs/spec/terminal-state.md#program-status): the replay of the screen carries no OSC 7501 record, so the read of the
+// surface answers the records of the session, not the records that the surface has seen since its attach (F1171).
+#[tokio::test]
+async fn an_attached_surface_reads_the_program_status_of_its_own_session() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let working = service
+        .open_session(
+            "o1",
+            "c1",
+            shell_params("printf '\\033]7501;state=working\\007'; exec cat"),
+        )
+        .await;
+    // A second open with the creation of the first answers the first session, so the second session has its own creation.
+    service
+        .send(
+            "o1",
+            "c2",
+            open_body(
+                "k-blocked",
+                size(400.0, 200.0, 2.0),
+                shell_params("printf '\\033]7501;state=blocked:kind=permission\\007'; exec cat"),
+            ),
+        )
+        .await;
+    let blocked = service.reply("c2").await["session"]
+        .as_str()
+        .expect("the open names a session")
+        .to_string();
+    // The `sessions` answer lists the program state that each session holds, so the test waits until both sessions hold theirs.
+    for (session, state) in [(&working, "working"), (&blocked, "blocked")] {
+        let mut held = Value::Null;
+        for _ in 0..50 {
+            held = service.sessions_answer().await;
+            let entry = held["sessions"].as_array().and_then(|list| {
+                list.iter()
+                    .find(|entry| entry["session"] == session.as_str())
+            });
+            if entry.is_some_and(|entry| entry["program"] == state) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(
+            held["sessions"].as_array().is_some_and(|list| list
+                .iter()
+                .any(|entry| entry["session"] == session.as_str() && entry["program"] == state)),
+            "the session {session} did not hold the program state {state}: {held}"
+        );
+    }
+    let attached = service.attach("t1", "a1", &working).await;
+    assert_eq!(
+        attached["attached"], true,
+        "the first attach was refused: {attached}"
+    );
+    let attached = service.attach("t2", "a2", &blocked).await;
+    assert_eq!(
+        attached["attached"], true,
+        "the second attach was refused: {attached}"
+    );
+    for (surface, cid, state) in [("t1", "p1", "working"), ("t2", "p2", "blocked")] {
+        service
+            .send(surface, cid, json!({"operation": "program.status.read"}))
+            .await;
+        let read = service.reply(cid).await;
+        assert_eq!(read["event"], "program.status.current", "{surface}: {read}");
+        assert_eq!(
+            read["records"][0]["state"], state,
+            "{surface} does not show the records of its session: {read}"
+        );
+    }
+}
+
+// An attached surface receives the `program.status` events of the session that it shows, and only those: each program state that
+// the session reports after the attach reaches the surface of that session (core docs/spec/terminal-state.md#program-status, F1171).
+#[tokio::test]
+async fn an_attached_surface_gets_the_program_status_events_of_its_own_session() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let working = service
+        .open_session(
+            "o1",
+            "c1",
+            shell_params("sleep 1; printf '\\033]7501;state=working\\007'; exec cat"),
+        )
+        .await;
+    service
+        .send(
+            "o1",
+            "c2",
+            open_body(
+                "k-blocked",
+                size(400.0, 200.0, 2.0),
+                shell_params(
+                    "sleep 1; printf '\\033]7501;state=blocked:kind=permission\\007'; exec cat",
+                ),
+            ),
+        )
+        .await;
+    let blocked = service.reply("c2").await["session"]
+        .as_str()
+        .expect("the open names a session")
+        .to_string();
+    let attached = service.attach("t1", "a1", &working).await;
+    assert_eq!(
+        attached["attached"], true,
+        "the first attach was refused: {attached}"
+    );
+    let attached = service.attach("t2", "a2", &blocked).await;
+    assert_eq!(
+        attached["attached"], true,
+        "the second attach was refused: {attached}"
+    );
+    // Both sessions report after their attach, so the events of the two surfaces arrive in either order: each surface keeps the
+    // first event that it gets.
+    let mut first = std::collections::HashMap::new();
+    while first.len() < 2 {
+        let event = service
+            .line_where(
+                "the program.status event of each attached surface",
+                |value| {
+                    matches!(value["surface"].as_str(), Some("t1" | "t2"))
+                        && value["body"]["event"] == "program.status"
+                },
+            )
+            .await;
+        let surface = event["surface"]
+            .as_str()
+            .expect("the event names its surface")
+            .to_string();
+        first.entry(surface).or_insert(event);
+    }
+    for (surface, state) in [("t1", "working"), ("t2", "blocked")] {
+        let event = &first[surface];
+        assert_eq!(
+            event["body"]["records"][0]["state"], state,
+            "{surface} got another session's state: {event}"
+        );
+    }
 }

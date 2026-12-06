@@ -1,5 +1,6 @@
 # Changelog
 
+- S321: An attached surface of an owned session answers `program.status.read` with the program status of the session it shows and receives that session's `program.status` events; the surface and the session's feed task share one tracker, so a session that reported its state before the attach no longer shows empty records.
 - S320: A message without a root is refused with an error that names its surface, and it never resolves to a session of another root with the same surface id; the tests send the root of every surface message.
 - S279: The close helper of owned_sessions_test sends the root of its surface, so a closed surface detaches its session and the tests that attach after it pass.
 - S170: tests/stand-ins.test.mjs fails on a stand-in outside the held list of tests/stand-ins.json, which states one reason for each entry; the inline programs and the crate source of the tests are tracked fixtures.

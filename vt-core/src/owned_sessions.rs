@@ -77,6 +77,10 @@ type SinkCell = Arc<tokio::sync::Mutex<Option<OutputSink>>>;
 /// receives the state that the program reported only once.
 type ProgramCell = Arc<std::sync::Mutex<Option<&'static str>>>;
 
+/// The program status of a session: the tracker that its feed task applies to each output, and that an attached surface reads and
+/// applies its events from (core docs/spec/terminal-state.md#program-status).
+type ProgramTracker = Arc<std::sync::Mutex<ProgramStatusTracker>>;
+
 /// The connection that registered the screen notifications of a session, shared by the entry and the task of the session
 /// (core docs/spec/persistent-services.md#owned-session-messages). The registration belongs to that connection: its end
 /// releases it, and a later connection of the owner holds none until it sends `watch` again.
@@ -122,6 +126,8 @@ struct Entry {
     plugin: String,
     /// The `params` of the open, stored unchanged: an object, or `null` when the open sent `null`.
     params: Value,
+    /// The program status of the session, shared with its feed task and with the surface that shows it.
+    tracker: ProgramTracker,
     pty: String,
     /// The last size that the owner or the attached view set, which the grid of a new attachment uses.
     size: Size,
@@ -205,6 +211,8 @@ pub(crate) struct Attached {
     pub events: mpsc::Receiver<DaemonEvent>,
     /// Whether the session started a shell rather than a program (guard::follows_shell_line).
     pub starts_shell: bool,
+    /// The program status of the session, which the attached surface reads and draws.
+    pub program: ProgramTracker,
 }
 
 /// Whether a request body is an owned-session request: an `open` with an object `session`, a `resize` or `end` with a
@@ -451,6 +459,7 @@ async fn open(
         creation: creation.clone(),
         plugin,
         params,
+        tracker: Arc::default(),
         pty: String::new(),
         size,
         port: None,
@@ -525,6 +534,7 @@ async fn start_entry(
             owner: entry.owner.clone(),
             sink: Arc::clone(&entry.sink),
             program: Arc::clone(&entry.program),
+            tracker: Arc::clone(&entry.tracker),
             watch: Arc::clone(&entry.watch),
             starts_shell: request.program.is_none(),
             grid: (columns, rows),
@@ -987,6 +997,7 @@ pub(crate) async fn attach(
         rows,
         events,
         starts_shell: entry.starts_shell,
+        program: entry.tracker.clone(),
     })
 }
 
@@ -1184,7 +1195,7 @@ async fn feed_engine(
 ) {
     let table = Arc::clone(&context.table);
     let mut forward: Option<mpsc::Sender<DaemonEvent>> = None;
-    let mut program = ProgramStatusTracker::default();
+    let program = Arc::clone(&context.tracker);
     let mut line_guard = guard::LineGuard::default();
     let mut shell_state = crate::shell_state::ShellStateTracker::default();
     loop {
@@ -1205,7 +1216,7 @@ async fn feed_engine(
                     if !forward.as_ref().is_some_and(|sender| !sender.is_closed()) {
                         answer_program(&events, &context, &pty, &log).await;
                     }
-                    follow_program(events, &mut program, &context, &pty, &log).await;
+                    follow_program(events, &program, &context, &pty, &log, forward.as_ref()).await;
                     notify_screen(&context, &log).await;
                     if let Some(sender) = &forward
                         && sender.send(DaemonEvent::Output { session_id, data }).await.is_err()
@@ -1368,6 +1379,8 @@ struct FeedContext {
     sink: SinkCell,
     /// The last program state of the session, which the task sets before it sends `session.program`.
     program: ProgramCell,
+    /// The program status of the session, which the feed task applies and an attached surface reads.
+    tracker: ProgramTracker,
     /// The connection that watches the screen of the session, if one does.
     watch: WatchCell,
     /// Whether the session started a shell rather than a program (guard::follows_shell_line).
@@ -1484,10 +1497,11 @@ async fn answer_program(events: &[EngineEvent], context: &FeedContext, pty: &str
 /// [`program_state`]: records that give no state send the state null when the state sent last was not null.
 async fn follow_program(
     events: Vec<EngineEvent>,
-    program: &mut ProgramStatusTracker,
+    tracker: &ProgramTracker,
     context: &FeedContext,
     pty: &str,
     log: &Events,
+    forward: Option<&mpsc::Sender<DaemonEvent>>,
 ) {
     let FeedContext {
         session,
@@ -1497,9 +1511,17 @@ async fn follow_program(
         ..
     } = context;
     for event in events {
-        let change = match &event {
-            EngineEvent::ShellState { marker, params } => program.mark(pty, *marker, params),
-            other => program.apply(pty, other),
+        // The tracker is locked for the change only, so no lock is held across an await.
+        let change = {
+            let mut program = tracker
+                .lock()
+                // default: the tracker changes only inside this lock, so a panic of another holder leaves the records of a
+                // whole change.
+                .unwrap_or_else(|error| error.into_inner());
+            match &event {
+                EngineEvent::ShellState { marker, params } => program.mark(pty, *marker, params),
+                other => program.apply(pty, other),
+            }
         };
         let Some(change) = change else {
             continue;
@@ -1518,6 +1540,24 @@ async fn follow_program(
             Subject::session(pty, &[]),
             &change.current.to_log_json(),
         );
+        // The attached surface receives the change as its own `program.status` event, in the order of the output that caused it.
+        if let Some(sender) = forward {
+            let mut body = change.current.to_json();
+            body["event"] = Value::from("program.status");
+            if sender
+                .send(DaemonEvent::Program {
+                    session_id: pty.to_string(),
+                    body,
+                })
+                .await
+                .is_err()
+            {
+                log.record_error(
+                    "owned session",
+                    format!("session {session}: the program status of the attached surface was not delivered"),
+                );
+            }
+        }
         let state = program_state(&change.current.records);
         {
             let mut sent = state_sent

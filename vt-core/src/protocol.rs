@@ -1494,6 +1494,12 @@ pub enum DaemonEvent {
         session_id: String,
         data: Vec<u8>,
     },
+    /// A change of the program status of an owned session that the surface shows, as the event `program.status` of that surface
+    /// (owned_sessions.rs follow_program). The surface writes it while it draws its program status.
+    Program {
+        session_id: String,
+        body: Value,
+    },
     Exit {
         session_id: String,
     },
@@ -3864,7 +3870,8 @@ struct BackgroundSent {
 #[derive(Default)]
 struct SessionStatus {
     shell: crate::shell_state::ShellStateTracker,
-    program: crate::program_status::ProgramStatusTracker,
+    /// The tracker of the session: an owned session that the surface shows shares the tracker of its feed task.
+    program: std::sync::Arc<std::sync::Mutex<crate::program_status::ProgramStatusTracker>>,
 }
 
 /// The result of a write whose sender ended without an answer: the session ended before it.
@@ -3882,6 +3889,7 @@ async fn send_engine_events(
     multipart: &mut Option<MultipartAssembly>,
     status: &mut SessionStatus,
     answers: bool,
+    shared_program: bool,
 ) -> bool {
     let SessionStatus {
         shell: shell_state,
@@ -3897,9 +3905,21 @@ async fn send_engine_events(
     for event in engine.drain_events() {
         // The tracker follows every output also while the surface does not draw; a mark changes the program status
         // after its `shell.state` event, so it is applied in the arm of the mark.
-        if !matches!(event, EngineEvent::ShellState { .. })
-            && let Some(session) = session_id
-            && let Some(change) = program_status.apply(session, &event)
+        // An owned session that the surface shows is applied by its feed task, so its output is not applied again here.
+        let applied = match session_id {
+            Some(session)
+                if !shared_program && !matches!(event, EngineEvent::ShellState { .. }) =>
+            {
+                let mut tracker = program_status
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                tracker
+                    .apply(session, &event)
+                    .map(|change| (session, change))
+            }
+            _ => None,
+        };
+        if let Some((session, change)) = applied
             && !send_program_status(
                 surface_id,
                 session,
@@ -4111,7 +4131,15 @@ async fn send_engine_events(
                         // engine, which is reported and changes no state.
                         Err(reason) => log.record_error("shell state", reason),
                     }
-                    if let Some(change) = program_status.mark(session, marker, &params)
+                    let mark = if shared_program {
+                        None
+                    } else {
+                        program_status
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .mark(session, marker, &params)
+                    };
+                    if let Some(change) = mark
                         && !send_program_status(
                             surface_id,
                             session,
@@ -4790,7 +4818,12 @@ async fn surface_task(
                 .and_then(|(foreground, _)| foreground.as_ref())
                 .map(|process| process.pid);
             let program = crate::program_status::surface_program(
-                &status.program.current(session).records,
+                &status
+                    .program
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .current(session)
+                    .records,
                 foreground,
             );
             if background_sent.program.as_ref() != Some(&program) {
@@ -4801,7 +4834,11 @@ async fn surface_task(
                 background_sent.program = Some(program);
             }
             let activity = crate::program_status::activity(
-                &status.program.current(session),
+                &status
+                    .program
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .current(session),
                 &status.shell.current(session),
             );
             if background_sent.activity != Some(activity) {
@@ -4856,7 +4893,7 @@ async fn surface_task(
                 // output of a feed: its events are sent, and a frame draws it.
                 engine.stop_sync();
                 sync_deadline = engine.sync_deadline();
-                if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, true).await { return; }
+                if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, true, false).await { return; }
                 record_mouse_modes(&log, &surface_id, &mut recorded_mouse_modes, &engine.modes());
                 if headless || hold_while_presenting(&mut image_state) { continue; }
                 if let Some(img_state) = image_state.as_mut() {
@@ -5577,9 +5614,12 @@ async fn surface_task(
                         // docs/spec/terminal-state.md#notice); each focus action reports the focus again.
                         if let Some(session) = session_id.as_deref() {
                             for action in &actions {
-                                let change = match action {
-                                    InputAction::Focus(next) => status.program.focus(session, *next),
-                                    InputAction::Insert { .. } | InputAction::Key(_) | InputAction::Command(_) => status.program.typed(session),
+                                let change = {
+                                    let mut program = status.program.lock().unwrap_or_else(|error| error.into_inner());
+                                    match action {
+                                        InputAction::Focus(next) => program.focus(session, *next),
+                                        InputAction::Insert { .. } | InputAction::Key(_) | InputAction::Command(_) => program.typed(session),
+                                    }
                                 };
                                 if let Some(change) = change
                                     && !send_program_status(&surface_id, session, &output_tx, &log, !headless, change).await
@@ -5827,7 +5867,7 @@ async fn surface_task(
                     SurfaceCommand::ProgramStatusRead => {
                         let response = match session_id.as_deref() {
                             Some(session) => {
-                                let mut body = status.program.current(session).to_json();
+                                let mut body = status.program.lock().unwrap_or_else(|error| error.into_inner()).current(session).to_json();
                                 body["event"] = Value::from("program.status.current");
                                 json!({"surface": surface_id, "body": body})
                             }
@@ -5973,7 +6013,7 @@ async fn surface_task(
                         // The engine answers a theme change with the color scheme report of a
                         // program that set mode 2031, which reaches the program after the theme
                         // input (docs/spec/terminal-protocols.md#vendor-contracts); an ended session has no program to answer.
-                        if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, ended_session.is_none()).await { return; }
+                        if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, ended_session.is_none(), false).await { return; }
                         if let Some(state) = image_state.as_mut() {
                             state.theme = theme;
                             if state.pending_draw {
@@ -6107,7 +6147,7 @@ async fn surface_task(
                         if let Err(error) = engine.resolve_clipboard(request_id, &text) {
                             let response = json!({"surface": surface_id, "body": {"error": error}});
                             if output_tx.reply(response).await.is_err() { return; }
-                        } else if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, true, &mut image_state, &mut multipart, &mut status, ended_session.is_none()).await {
+                        } else if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, true, &mut image_state, &mut multipart, &mut status, ended_session.is_none(), false).await {
                             return;
                         }
                     }
@@ -6290,6 +6330,7 @@ async fn surface_task(
                                 session_id = Some(attachment.pty);
                                 starts_shell = attachment.starts_shell;
                                 attached = true;
+                                status.program = attachment.program;
                                 attached_session = Some(session.clone());
                                 log.emit_for(
                                     Level::Info,
@@ -6605,7 +6646,7 @@ async fn surface_task(
                                 }
                                 sync_deadline = engine.sync_deadline();
                                 record_mouse_modes(&log, &surface_id, &mut recorded_mouse_modes, &engine.modes());
-                                if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, answers).await { return; }
+                                if !send_engine_events(SurfacePorts { surface_id: &surface_id, session_port: &session_port, output_tx: &output_tx, log: &log, inputs: &mut inputs }, session_id.as_deref(), &mut engine, !headless, &mut image_state, &mut multipart, &mut status, answers, attached).await { return; }
                                 if !send_processes(&surface_id, session_port.as_ref(), sid, &mut processes_sent, &mut process_watch, &output_tx, &log).await { return; }
                                 if headless || hold_while_presenting(&mut image_state) { continue; }
                                 if let Some(ref mut img_state) = image_state {
@@ -6621,6 +6662,13 @@ async fn surface_task(
                                     }
                                 }
                             }
+                    }
+                    DaemonEvent::Program { session_id: ref recv_sid, ref body } => {
+                        // The program status of the session that this surface shows, which the feed task of the session sends.
+                        if !headless && session_id.as_deref() == Some(recv_sid) {
+                            let response = json!({"surface": surface_id, "body": body});
+                            if output_tx.send(response.to_string()).await.is_err() { return; }
+                        }
                     }
                     DaemonEvent::InputHeld { session_id: ref recv_sid, queued, held } => {
                         if session_id.as_deref() == Some(recv_sid) {
@@ -6638,7 +6686,8 @@ async fn surface_task(
                                 }
                                 if !inputs.finish_all_writes().await { return; }
                                 // The end of the session ends the records and the notice before its exit event.
-                                if let Some(change) = status.program.end(sid)
+                                let program_end = status.program.lock().unwrap_or_else(|error| error.into_inner()).end(sid);
+                                if let Some(change) = program_end
                                     && !send_program_status(&surface_id, sid, &output_tx, &log, !headless, change).await
                                 {
                                     return;
