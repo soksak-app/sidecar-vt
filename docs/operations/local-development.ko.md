@@ -15,7 +15,7 @@ VT sidecar는 릴리즈하기 전에 로컬 빌드로 개발하고 일회용 앱
 | --- | --- |
 | `make release PROFILE=release OUT=<폴더>`: `soksak-sidecar-vt-alacritty-<버전>-<플랫폼>.tgz`. 파일의 mode를 지킨 `vt-alacritty`의 `npm pack` | `<설정 폴더>/sidecars/soksak-sidecar-vt-alacritty/<버전>/<플랫폼>/`: `package.json`, `sidecar.json`, `events.json`, `build/sok-vt-alacritty`, `build/sok-vt-replay`(mode 0755). 폴더 mode는 0700 |
 
-`<설정 폴더>/plugins/installed.json`에는 설치기가 쓰는 기록이 있다(core `docs/spec/installation.md#installation-layout`):
+`<설정 폴더>/plugins/installed.json`에는 설치기가 쓰는 기록이 있다(core [installation layout](https://github.com/soksak-app/core/blob/main/docs/spec/installation.md#installation-layout)):
 `sidecars: {"@soksak/sidecar-vt-alacritty": {version, path: "sidecars/soksak-sidecar-vt-alacritty/<버전>/<플랫폼>"}}`. terminal처럼
 설치된 플러그인이 그 버전을 담는 범위로 `sidecars`에 이 sidecar를 대는 동안 있다. 쓰는 버전의 폴더만 남긴다.
 

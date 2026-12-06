@@ -16,7 +16,7 @@ linked as [local native package development](local-native-package.md) states.
 | --- | --- |
 | `make release PROFILE=release OUT=<folder>`: `soksak-sidecar-vt-alacritty-<version>-<platform>.tgz`, the `npm pack` of `vt-alacritty` with the modes of its files | `<config dir>/sidecars/soksak-sidecar-vt-alacritty/<version>/<platform>/`: `package.json`, `sidecar.json`, `events.json`, `build/sok-vt-alacritty` and `build/sok-vt-replay` (mode 0755), in a folder of mode 0700 |
 
-`<config dir>/plugins/installed.json` holds the record that the installer writes (core `docs/spec/installation.md#installation-layout`):
+`<config dir>/plugins/installed.json` holds the record that the installer writes (core [installation layout](https://github.com/soksak-app/core/blob/main/docs/spec/installation.md#installation-layout)):
 `sidecars: {"@soksak/sidecar-vt-alacritty": {version, path: "sidecars/soksak-sidecar-vt-alacritty/<version>/<platform>"}}`, present while an
 installed plugin, such as terminal, names the sidecar in its `sidecars` with a range that contains the version. Only the folder of the
 version in use is kept.
