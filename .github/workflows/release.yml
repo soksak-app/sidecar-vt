@@ -1,11 +1,11 @@
 name: release
 # build-machine: skip smoke reason=the sidecar has no application to start; its recovery test runs the built service
 
-# A push to main runs the checks once (ci.yml), and the release gate releases the version that vt-alacritty/package.json
-# declares when the remote has no tag of it (core docs/spec/plugins.md).
+# A person starts a release with `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`; a push starts no release.
+# The run runs the checks (ci.yml), and the release gate releases the version that vt-alacritty/package.json declares when
+# the remote has no tag of it (core docs/spec/plugins.md).
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

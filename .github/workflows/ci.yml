@@ -1,8 +1,10 @@
 name: ci
 # build-machine: skip smoke reason=the sidecar has no application to start; its recovery test runs the built service
 
-# release.yml calls this workflow on each push to main, so a push runs the checks once.
+# A push to main and a pull request run the checks; release.yml calls this workflow when a person starts a release.
 on:
+  push:
+    branches: [main]
   workflow_call:
   pull_request:
 
@@ -50,5 +52,5 @@ jobs:
       - name: Test
         run: make test
       - name: Pushed range
-        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
         run: make check-push RANGE=${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}..{1}', github.event.before, github.sha) }}
