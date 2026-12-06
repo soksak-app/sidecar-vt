@@ -26,6 +26,9 @@ const LINE_LIMIT: usize = 200;
 const START_PRECISION_MS: u64 = 1;
 #[cfg(target_os = "linux")]
 const START_PRECISION_MS: u64 = 1010;
+/// The time a wait holds for the next line of the service before it fails. A line that does not arrive in this time fails the
+/// wait with the text of the line that it awaits, so a missing line does not block the test until the limit of nextest.
+const LINE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The milliseconds since the Unix epoch now.
 fn now_ms() -> u64 {
@@ -44,9 +47,11 @@ where
 {
     let mut skipped = Vec::new();
     for _ in 0..LINE_LIMIT {
-        let line = lines
-            .next_line()
+        let line = tokio::time::timeout(LINE_WAIT, lines.next_line())
             .await
+            .unwrap_or_else(|_| {
+                panic!("no line of {what} within {LINE_WAIT:?}; lines: {skipped:?}")
+            })
             .expect("read a line of the service")
             .unwrap_or_else(|| panic!("the service ended before {what}; lines: {skipped:?}"));
         let value: Value = serde_json::from_str(&line).expect("a line of the service is JSON");
@@ -85,9 +90,11 @@ where
     let mut answer = None;
     let mut skipped = Vec::new();
     loop {
-        let line = lines
-            .next_line()
+        let line = tokio::time::timeout(LINE_WAIT, lines.next_line())
             .await
+            .unwrap_or_else(|_| {
+                panic!("no answer to the process query or its sentinel within {LINE_WAIT:?}; lines: {skipped:?}")
+            })
             .expect("read a line of the service")
             .unwrap_or_else(|| panic!("the service ended before the sentinel; lines: {skipped:?}"));
         let value: Value = serde_json::from_str(&line).expect("a line of the service is JSON");
@@ -201,4 +208,15 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
     drop(to_serve);
     task.await
         .expect("the service task ends after its input ends");
+}
+
+/// A wait for a line that the service never sends fails within `LINE_WAIT` and names the line it awaits. The writer keeps the
+/// connection open, so the wait reads no end of the connection.
+#[tokio::test]
+#[should_panic(expected = "no line of the notice that never comes within")]
+async fn a_wait_for_a_line_that_never_comes_fails_within_the_bound() {
+    let (writer, reader) = tokio::io::duplex(64);
+    let mut lines = BufReader::new(reader).lines();
+    next_matching(&mut lines, "the notice that never comes", |_| true).await;
+    drop(writer);
 }

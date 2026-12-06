@@ -2,6 +2,7 @@
 
 - S321: An attached surface of an owned session answers `program.status.read` with the program status of the session it shows and receives that session's `program.status` events; the surface and the session's feed task share one tracker, so a session that reported its state before the attach no longer shows empty records.
 - S320: A message without a root is refused with an error that names its surface, and it never resolves to a session of another root with the same surface id; the tests send the root of every surface message.
+- S295: The waits of the process query test fail within 10 seconds, with the line they await, when the service sends no such line.
 - S294: The process query and shell state tests send the `root` of their surface lines, which the service requires, so both pass and `make test` passes.
 - S284: The vt workspace passes `cargo fmt --all -- --check`, which CI's format check runs, after rustfmt wraps lines and adds trailing commas in eight test and source files.
 - S283: Each wait of serve_contract names the event it awaits and, when it fails, the last lines of the service with their arrival times.
