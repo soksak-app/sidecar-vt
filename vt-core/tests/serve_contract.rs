@@ -8761,6 +8761,73 @@ async fn a_region_that_draws_again_gets_one_raster_and_no_screen() {
     );
 }
 
+/// The sequences of the image envelopes and the kinds of the image messages in the output of
+/// `serve_requests`, in their order: `frame <sequence>` for an image envelope and `want` for a frame
+/// request.
+fn image_messages(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|message| {
+            let image = &message["body"]["image"];
+            if let Some(sequence) = image["sequence"].as_u64() {
+                Some(format!("frame {sequence}"))
+            } else if image["want"].is_object() {
+                Some("want".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+// A region that draws again draws one raster also when its screen did not change since its last
+// frame, so the region presents a frame other than the one it held (core
+// docs/spec/native-surfaces.md#image-regions, S328). The raster of an unchanged screen sends no `view`
+// event, and a repeated drawing state true is no start of drawing and draws nothing.
+#[tokio::test]
+async fn a_region_that_draws_again_draws_its_unchanged_screen_once() {
+    let output = serve_requests(&format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        DRAWING_CONFIGURE,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":true}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":true,"hidden":false}}}}"#,
+    ))
+    .await;
+    assert_eq!(
+        image_messages(&output),
+        ["frame 1", "frame 2"],
+        "a region that draws again with an unchanged screen did not draw exactly one raster: {output}"
+    );
+    assert_eq!(
+        output.matches(r#""event":"view""#).count(),
+        1,
+        "the raster of an unchanged screen sent a view event: {output}"
+    );
+}
+
+// A region that starts drawing while its frame is in flight draws its unchanged screen once after
+// the answer of that frame, at the tick of the frame request that the answer sends (S328).
+#[tokio::test]
+async fn a_region_that_draws_again_during_a_frame_in_flight_draws_after_its_answer() {
+    let output = serve_requests(&format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        DRAWING_CONFIGURE,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":true}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"tick":{"name":"view","generation":1,"sequence":1,"refreshRate":120}}}}"#,
+    ))
+    .await;
+    assert_eq!(
+        image_messages(&output),
+        ["frame 1", "want", "frame 2"],
+        "a region that drew again during a frame in flight did not draw once after its answer: {output}"
+    );
+}
+
 #[tokio::test]
 async fn a_drawing_message_of_an_earlier_generation_is_answered_with_stale_generation() {
     // The region of generation 2 draws its configure. A drawing state of generation 1 changes nothing

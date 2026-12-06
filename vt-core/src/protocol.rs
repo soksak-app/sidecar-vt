@@ -5399,15 +5399,24 @@ async fn surface_task(
                         if state.name != name {
                             continue;
                         }
+                        let starts = next && !state.drawing;
                         state.drawing = next;
                         // A drawing state ends the frame request: the host sends no tick for a
                         // request of a region that does not draw, also when it accepted the request
                         // while the region drew, so the next change after this state requests its
                         // frame again (core docs/spec/native-surfaces.md#copy-path-frames).
                         state.frame_wanted = false;
-                        // The region draws again: the screen that changed while it did not is drawn
-                        // and sent once. A frame in flight draws it after its answer.
-                        if next && state.dirty && !state.pending_draw && (session_id.is_some() || ended_session.is_some()) {
+                        let shown = session_id.is_some() || ended_session.is_some();
+                        // The region draws again: its current screen is drawn once, also when it did
+                        // not change since the last frame, so the region presents a frame other than
+                        // the one it held, which tells a reader of the window that the region shows
+                        // its current screen (core docs/spec/native-surfaces.md#image-regions, S328).
+                        // A frame in flight draws it after its answer, which finds the screen marked.
+                        // A repeated true is no start and draws only a change.
+                        if starts && shown {
+                            state.dirty = true;
+                        }
+                        if next && state.dirty && !state.pending_draw && shown {
                             let screen = decorate_screen(engine.screen(), focused, &preedit, &cursor_policy, cursor_activity.elapsed().as_millis() as u64);
                             if !present_screen(&surface_id, screen, state, &output_tx, "drawing", &log, inputs.sequence).await {
                                 return;
