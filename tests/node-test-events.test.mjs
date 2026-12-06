@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,14 @@ const reporter = path.join(root, "scripts", "node-test-events.mjs");
 /** Runs node --test on `files` with the human reporter and the event reporter, and resolves to the events of the run. */
 function runWithEvents(t, folder, files) {
   const events = path.join(folder, "events.jsonl");
+  // node --test marks its child processes with NODE_TEST_CONTEXT, and a run that inherits it runs no file of its own.
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       "--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
       `--test-reporter=${reporter}`, `--test-reporter-destination=${events}`, ...files,
-    ], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], signal: t.signal });
+    ], { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], signal: t.signal });
     const output = [];
     child.stdout.on("data", (chunk) => output.push(chunk));
     child.stderr.on("data", (chunk) => output.push(chunk));
@@ -39,7 +42,7 @@ function runWithEvents(t, folder, files) {
 }
 
 test("a test file that a signal ends leaves the signal and its last output in the events (S318)", { timeout: 30000 }, async (t) => {
-  const folder = mkdtempSync(path.join(tmpdir(), "node-test-events-"));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "node-test-events-")));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   writeFileSync(path.join(folder, "ended.mjs"), [
     'import test from "node:test";',
@@ -59,7 +62,7 @@ test("a test file that a signal ends leaves the signal and its last output in th
 });
 
 test("a failed test leaves its error with its cause in the events (S318)", { timeout: 30000 }, async (t) => {
-  const folder = mkdtempSync(path.join(tmpdir(), "node-test-events-"));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "node-test-events-")));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   writeFileSync(path.join(folder, "failed.mjs"), [
     'import test from "node:test";',
@@ -72,7 +75,8 @@ test("a failed test leaves its error with its cause in the events (S318)", { tim
   const passed = events.find((event) => event.type === "test:pass" && event.name === "passed");
   const failed = events.find((event) => event.type === "test:fail" && event.name === "failed");
   assert.ok(passed, JSON.stringify(events));
-  assert.equal(failed?.error?.cause?.message, "one is not two", JSON.stringify(events));
+  // node adds the compared values after the message of the assertion.
+  assert.match(failed?.error?.cause?.message ?? "", /^one is not two\b/, JSON.stringify(events));
   assert.equal(typeof failed?.duration_ms, "number");
 });
 

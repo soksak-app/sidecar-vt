@@ -92,8 +92,8 @@ test("each command of build, test and repeat that runs Cargo gives it MACOS_MINI
   assert.match(minimum, /^\d+\.\d+$/, `MACOS_MINIMUM is ${JSON.stringify(minimum)}`);
   const target = new RegExp(`(?:^|\\s)MACOSX_DEPLOYMENT_TARGET=${minimum.replace(".", "\\.")}\\s`);
   const recipes = [recipe("build"), recipe("test"), recipe("repeat", ["PACKAGE=soksak-sidecar-vt-core", "COUNT=1"])];
-  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo (?:build|clippy|test)\b|nextest-run\.mjs|node --test tests\//.test(line));
-  assert.ok(commands.some((line) => line.includes("node --test tests/")), "make test runs no node test");
+  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo (?:build|clippy|test)\b|nextest-run\.mjs|node --test\b.* tests\/$/.test(line));
+  assert.ok(commands.some((line) => /node --test\b.* tests\/$/.test(line)), "make test runs no node test");
   for (const command of commands) {
     assert.match(command, target, `the command gives Cargo no MACOSX_DEPLOYMENT_TARGET=${minimum}: ${command}`);
   }

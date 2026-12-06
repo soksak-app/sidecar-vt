@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ const name = "soksak-sidecar-vt-core::serve_events$request_operation_names_the_k
  * or the signal that ended the runner and every byte of both streams. The end of the test, at its time limit too, ends the runner.
  */
 function runRunner(t, args, env = process.env) {
+  const started = Date.now();
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [runner, ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], signal: t.signal });
     const stdout = [];
@@ -28,9 +29,34 @@ function runRunner(t, args, env = process.env) {
       if (error.name !== "AbortError") reject(error);
     });
     child.on("close", (status, signal) => {
-      resolve({ status, signal, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+      resolve({
+        status,
+        signal,
+        elapsed_ms: Date.now() - started,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      });
     });
   });
+}
+
+/**
+ * Writes both streams of a run of the runner whole, and its status, signal, time and sizes, into a new folder of
+ * target/test-runs named after `label`, and returns the folder: the message of a failure cuts the output, the folder keeps it.
+ */
+function keepOutput(result, label) {
+  const folder = path.join(root, "target", "test-runs", `nextest-run-${label}-${Date.now()}-${process.pid}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "stdout.txt"), result.stdout);
+  writeFileSync(path.join(folder, "stderr.txt"), result.stderr);
+  writeFileSync(path.join(folder, "result.json"), `${JSON.stringify({
+    status: result.status,
+    signal: result.signal,
+    elapsed_ms: result.elapsed_ms,
+    stdout_bytes: Buffer.byteLength(result.stdout),
+    stderr_bytes: Buffer.byteLength(result.stderr),
+  })}\n`);
+  return folder;
 }
 
 test("a started event prints a running line and a passed event prints its elapsed time (S76-1)", { timeout: 30000 }, () => {
@@ -43,7 +69,10 @@ test("a started event prints a running line and a passed event prints its elapse
 
 test("the runner prints the running line of a test before its pass line (S76-1)", { timeout: 240000 }, async (t) => {
   const result = await runRunner(t, ["--config-file", ".config/nextest.toml", "-p", "soksak-sidecar-vt-core", "-E", "test(=request_operation_names_the_kind_of_request)"]);
-  assert.equal(result.status, 0, `runner exited with ${result.status}, signal ${result.signal}, ${result.stdout.length} bytes of output and ${result.stderr.length} of errors: ${result.stderr.slice(-4000)}`);
+  if (result.status !== 0) {
+    const kept = keepOutput(result, "running-line");
+    assert.fail(`runner exited with ${result.status}, signal ${result.signal}, after ${result.elapsed_ms} ms, ${result.stdout.length} bytes of output and ${result.stderr.length} of errors, kept in ${kept}: ${result.stderr.slice(-4000)}`);
+  }
   const lines = result.stdout.split("\n");
   const running = lines.findIndex((line) => line === "RUNNING soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request");
   const passed = lines.findIndex((line) => /^PASS \[ *[0-9.]+s\] soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request$/.test(line));
