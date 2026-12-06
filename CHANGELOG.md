@@ -1,6 +1,7 @@
 # Changelog
 
 - S320: A message without a root is refused with an error that names its surface, and it never resolves to a session of another root with the same surface id; the tests send the root of every surface message.
+- S279: The close helper of owned_sessions_test sends the root of its surface, so a closed surface detaches its session and the tests that attach after it pass.
 - S170: tests/stand-ins.test.mjs fails on a stand-in outside the held list of tests/stand-ins.json, which states one reason for each entry; the inline programs and the crate source of the tests are tracked fixtures.
 - S184: The Korean checklist holds the entries S180, S181 and S182 of the English checklist.
 - S225: The members of a process group are read with `PROC_PIDT_SHORTBSDINFO`, so the read of a group whose member is a setuid program no longer fails with `EPERM`.

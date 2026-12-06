@@ -505,7 +505,7 @@ impl Service {
 
     /// Ends the view of a surface: the close envelope of core.
     async fn close_surface(&mut self, surface: &str) {
-        let line = json!({"surface": surface, "closed": true});
+        let line = json!({"surface": surface, "root": "/project", "closed": true});
         self.to_serve
             .write_all(format!("{line}\n").as_bytes())
             .await
@@ -624,7 +624,8 @@ async fn ending_the_view_detaches_and_keeps_the_session_open() {
         )
         .await;
     assert_eq!(service.reply("c2").await["session"], session.as_str());
-    assert_eq!(service.attach("t2", "a2", &session).await["attached"], true);
+    let attached = service.attach("t2", "a2", &session).await;
+    assert_eq!(attached["attached"], true, "the attach after the close of t1 was refused: {attached}");
 }
 
 #[tokio::test]
