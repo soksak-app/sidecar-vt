@@ -23,7 +23,7 @@ async fn fixture_with_port() -> (
     let task = tokio::spawn(serve(engine, reader, writer, factory));
     let mut lines = tokio::io::BufReader::new(output).lines();
     input.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":3,"raster":7,"width":805,"height":391,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":3,"raster":7,"width":805,"height":391,"scale":1.0}}}}
 "#).await.unwrap();
     let image = next_image_envelope(&mut lines).await;
     assert_eq!(image["body"]["image"]["sequence"], 1);
@@ -37,7 +37,13 @@ async fn fixture_with_port() -> (
 
 async fn send(input: &mut tokio::io::DuplexStream, body: serde_json::Value) {
     input
-        .write_all(format!("{}\n", serde_json::json!({"surface":"s1","body":body})).as_bytes())
+        .write_all(
+            format!(
+                "{}\n",
+                serde_json::json!({"surface":"s1","root":"/tmp","body":body})
+            )
+            .as_bytes(),
+        )
         .await
         .unwrap();
 }

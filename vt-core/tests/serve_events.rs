@@ -309,7 +309,7 @@ async fn a_served_surface_records_its_frames_with_reasons() {
     serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#,
     )
     .await;
@@ -351,7 +351,7 @@ async fn a_served_request_records_its_whole_body_and_an_unparsed_line_as_it_arri
     serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"\ud55c","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"\ud55c","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
 not json at all
 "#,
     )
@@ -382,8 +382,8 @@ async fn the_answer_of_the_host_to_a_frame_is_the_event_consumed_wait() {
     serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#,
     )
     .await;
@@ -510,7 +510,7 @@ async fn a_raster_without_a_whole_cell_is_recorded_and_the_grid_stays() {
     serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":2,"height":2,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":2,"height":2,"scale":1.0}}}}
 "#,
     )
     .await;
@@ -744,8 +744,8 @@ async fn the_inputs_and_the_frames_of_a_session_are_replay_records() {
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["b1.42"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.42"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
         "sidecar.vt.pty_read",
     )
@@ -850,8 +850,8 @@ async fn the_bytes_of_the_program_are_not_stored_when_the_policy_turns_the_class
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
     )
     .await;
@@ -885,7 +885,7 @@ async fn a_frame_whose_record_is_not_stored_is_not_hashed() {
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#,
     )
     .await;
@@ -906,8 +906,8 @@ async fn a_screen_read_is_the_screen_of_the_frame_record_of_its_sequence() {
     let replies = serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#,
     )
     .await;
@@ -1047,8 +1047,8 @@ async fn the_replies_of_the_surface_task_carry_the_cids_of_their_requests() {
         &events,
         br#"{"surface":"s0","root":"/tmp","cids":["b1.10"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 {"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["b1.11"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.11"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
     )
     .await;
@@ -1088,7 +1088,7 @@ async fn an_event_that_a_request_does_not_ask_for_carries_no_cids() {
     let replies = serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","cids":["b1.12"],"body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.12"],"body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#,
     )
     .await;
@@ -1188,7 +1188,7 @@ async fn the_failure_to_open_a_session_of_an_image_is_a_code_with_a_reason() {
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#,
     )
     .await;
@@ -1217,7 +1217,7 @@ async fn the_failure_to_open_a_session_of_a_hidden_region_is_a_code_with_a_reaso
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":true}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":true}}}}
 "#,
     )
     .await;
@@ -1241,8 +1241,8 @@ async fn the_answer_that_no_session_is_open_carries_the_refused_request() {
         serde_json::json!({"surface": "s1", "root": "/tmp", "body": input}),
         serde_json::json!({"surface": "s2", "root": "/tmp", "body": paste}),
         serde_json::json!({"surface": "s3", "root": "/tmp", "body": {"operation": "open", "shell": "/bin/sh", "image": "view"}}),
-        serde_json::json!({"surface": "s3", "body": {"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}}),
-        serde_json::json!({"surface": "s3", "body": input}),
+        serde_json::json!({"surface": "s3", "root": "/tmp", "body": {"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}}),
+        serde_json::json!({"surface": "s3", "root": "/tmp", "body": input}),
     );
     let replies = serve_lines(&events, lines.as_bytes()).await;
     let replies = parsed(&replies);
@@ -1305,8 +1305,8 @@ async fn the_cids_of_an_input_request_reach_the_pty_write_event() {
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["b1.42"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.42"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
     )
     .await;
@@ -1333,21 +1333,23 @@ fn request_operation_names_the_kind_of_request() {
         "retain"
     );
     assert_eq!(
-        name(serde_json::json!({"surface": "s", "closed": true})),
+        name(serde_json::json!({"surface": "s", "root": "/tmp", "closed": true})),
         "closed"
     );
     assert_eq!(
         name(
-            serde_json::json!({"surface": "s", "body": {"operation": "open", "shell": "/bin/zsh"}})
+            serde_json::json!({"surface": "s", "root": "/tmp", "body": {"operation": "open", "shell": "/bin/zsh"}})
         ),
         "open"
     );
     assert_eq!(
-        name(serde_json::json!({"surface": "s", "body": {"image": {"configure": {}}}})),
+        name(
+            serde_json::json!({"surface": "s", "root": "/tmp", "body": {"image": {"configure": {}}}})
+        ),
         "image.configure"
     );
     assert_eq!(
-        name(serde_json::json!({"surface": "s", "body": {"bytes": "AA=="}})),
+        name(serde_json::json!({"surface": "s", "root": "/tmp", "body": {"bytes": "AA=="}})),
         "bytes"
     );
     assert_eq!(name(serde_json::json!({"surface": "s"})), "unknown");
@@ -1365,9 +1367,9 @@ async fn the_events_of_a_session_satisfy_the_catalog() {
         engine_factory,
         factory,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["b1.1"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"font","family":"No Such Terminal Font Family","size":13}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.1"],"body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"No Such Terminal Font Family","size":13}}
 not json at all
 "#,
     )
@@ -1401,7 +1403,7 @@ async fn each_open_and_configure_records_the_drawing_mode_of_the_surface() {
     serve_lines(
         &events,
         br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 {"surface":"s2","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
 "#,
     )
@@ -1495,14 +1497,14 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
     let mut replies = Vec::new();
     // An empty input is answered by the surface task after it handled every earlier request of the
     // surface, so its reply marks the end of the step before it.
-    let empty_input = b"{\"surface\":\"s1\",\"body\":{\"operation\":\"input\",\"actions\":[],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n";
+    let empty_input = b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"input\",\"actions\":[],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n";
     let input_replies = |events: &serde_json::Value| events["fields"]["operation"] == "input";
     // The open with the image, the configure that opens the session and draws its first frame, and
     // the answer to that frame.
     to_serve
         .write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#)
         .await
         .unwrap();
@@ -1543,7 +1545,7 @@ async fn an_open_without_image_for_a_surface_with_an_image_is_refused_and_its_ou
             .expect("the output of the sidecar ended before the frame of the output");
         let message: serde_json::Value = serde_json::from_str(&line).expect("a line is JSON");
         if let Some(want) = message["body"]["image"].get("want") {
-            let tick = serde_json::json!({"surface": message["surface"], "body": {"image": {"tick": {
+            let tick = serde_json::json!({"surface": message["surface"], "root": "/tmp", "body": {"image": {"tick": {
                 "name": want["name"], "generation": want["generation"], "sequence": 1, "refreshRate": 120}}}});
             to_serve
                 .write_all(format!("{tick}\n").as_bytes())
@@ -1597,7 +1599,7 @@ async fn an_engine_runtime_error_is_logged_instead_of_a_sequence_rejection() {
     });
     let factory = Arc::new(|| Arc::new(TracePort) as Arc<dyn SessionPort>);
     let replies = serve_with(&events, engine_factory, factory,
-        b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"open\",\"shell\":\"/bin/sh\"}}\n{\"surface\":\"s1\",\"body\":{\"operation\":\"clipboard.resolve\",\"requestId\":1,\"text\":\"x\"}}\n").await;
+        b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"open\",\"shell\":\"/bin/sh\"}}\n{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"clipboard.resolve\",\"requestId\":1,\"text\":\"x\"}}\n").await;
     let errors = events.named("sidecar.vt.record.error");
     assert_eq!(
         errors.len(),
@@ -1667,7 +1669,7 @@ async fn each_mouse_mode_change_and_each_wheel_route_is_recorded_with_the_modes_
     assert_eq!(enabled[0]["fields"]["sgr_mouse"], true, "{enabled:?}");
     assert_eq!(enabled[0]["fields"]["mouse_drag"], false, "{enabled:?}");
     to_serve
-        .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"scroll\",\"lines\":2,\"col\":4,\"row\":6}}\n")
+        .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"scroll\",\"lines\":2,\"col\":4,\"row\":6}}\n")
         .await
         .unwrap();
     let routed = wait_events(&events, "sidecar.vt.wheel", 1, |_| true).await;
@@ -1681,7 +1683,7 @@ async fn each_mouse_mode_change_and_each_wheel_route_is_recorded_with_the_modes_
     let disabled = wait_events(&events, "sidecar.vt.mouse_modes", 2, |_| true).await;
     assert_eq!(disabled[1]["fields"]["mouse_click"], false, "{disabled:?}");
     to_serve
-        .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"scroll\",\"lines\":-1,\"col\":0,\"row\":0}}\n")
+        .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"scroll\",\"lines\":-1,\"col\":0,\"row\":0}}\n")
         .await
         .unwrap();
     let viewport = wait_events(&events, "sidecar.vt.wheel", 2, |_| true).await;
@@ -1863,7 +1865,7 @@ async fn serve_answered() -> AnsweredSurface {
                 wanted.lock().unwrap().push(tokio::time::Instant::now());
                 ticks += 1;
                 let tick = format!(
-                    "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
+                    "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
                 );
                 if answers.send(tick.into_bytes()).await.is_err() {
                     return;
@@ -1875,7 +1877,7 @@ async fn serve_answered() -> AnsweredSurface {
             };
             times.lock().unwrap().push(tokio::time::Instant::now());
             let answer = format!(
-                "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
+                "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
             );
             if answers.send(answer.into_bytes()).await.is_err() {
                 return;
@@ -1884,7 +1886,7 @@ async fn serve_answered() -> AnsweredSurface {
     });
     requests
         .send(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#.to_vec())
         .await
         .unwrap();
@@ -2018,7 +2020,7 @@ impl HostedSurface {
             .send(r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}"#)
             .await;
         surface
-            .send(r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#)
+            .send(r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#)
             .await;
         let first = surface.next_image("frame", "the first frame").await;
         surface.consume(&first).await;
@@ -2057,21 +2059,21 @@ impl HostedSurface {
         let sequence = frame["sequence"].as_u64().unwrap();
         let raster = frame["raster"].as_u64().unwrap();
         self.send(&format!(
-            r#"{{"surface":"s1","body":{{"image":{{"consumed":{{"name":"view","generation":1,"raster":{raster},"sequence":{sequence}}}}}}}}}"#
+            r#"{{"surface":"s1","root":"/tmp","body":{{"image":{{"consumed":{{"name":"view","generation":1,"raster":{raster},"sequence":{sequence}}}}}}}}}"#
         ))
         .await;
     }
 
     async fn tick(&self, sequence: u64) {
         self.send(&format!(
-            r#"{{"surface":"s1","body":{{"image":{{"tick":{{"name":"view","generation":1,"sequence":{sequence},"refreshRate":120}}}}}}}}"#
+            r#"{{"surface":"s1","root":"/tmp","body":{{"image":{{"tick":{{"name":"view","generation":1,"sequence":{sequence},"refreshRate":120}}}}}}}}"#
         ))
         .await;
     }
 
     async fn drawing(&self, drawing: bool) {
         self.send(&format!(
-            r#"{{"surface":"s1","body":{{"image":{{"drawing":{{"name":"view","generation":1,"drawing":{drawing},"hidden":false}}}}}}}}"#
+            r#"{{"surface":"s1","root":"/tmp","body":{{"image":{{"drawing":{{"name":"view","generation":1,"drawing":{drawing},"hidden":false}}}}}}}}"#
         ))
         .await;
     }
@@ -2122,7 +2124,7 @@ async fn the_cursor_blinks_at_the_interval_of_its_setting() {
     let surface = serve_answered().await;
     surface
         .requests
-        .send(br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+        .send(br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#.to_vec())
         .await
         .unwrap();
@@ -2130,7 +2132,7 @@ async fn the_cursor_blinks_at_the_interval_of_its_setting() {
     let before = surface.frames.lock().unwrap().len();
     surface
         .requests
-        .send(br#"{"surface":"s1","body":{"operation":"cursor","blink":"On","interval":530,"idleTimeout":0}}
+        .send(br#"{"surface":"s1","root":"/tmp","body":{"operation":"cursor","blink":"On","interval":530,"idleTimeout":0}}
 "#.to_vec())
         .await
         .unwrap();
@@ -2225,7 +2227,7 @@ async fn output_within_200_ms_after_an_input_is_drawn_at_once() {
     let drawn = surface.frames.lock().unwrap().len();
     surface
         .requests
-        .send(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"paste\",\"text\":\"a\"}}\n".to_vec())
+        .send(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"paste\",\"text\":\"a\"}}\n".to_vec())
         .await
         .unwrap();
     wait_events(&surface.events, "sidecar.vt.reply", 1, |event| {
@@ -2264,7 +2266,7 @@ async fn an_input_request_ends_during_a_flood_of_output() {
     surface
         .requests
         .send(
-            br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#
             .to_vec(),
         )
@@ -2281,15 +2283,15 @@ async fn every_answer_of_an_input_or_a_paste_names_the_cids_of_its_request() {
     let events = TestEvents::new();
     let replies = serve_lines(
         &events,
-        br#"{"surface":"s0","cids":["refused-input"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s0","cids":["refused-paste"],"body":{"operation":"paste","text":"p"}}
+        br#"{"surface":"s0","root":"/tmp","cids":["refused-input"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s0","root":"/tmp","cids":["refused-paste"],"body":{"operation":"paste","text":"p"}}
 {"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["written"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["nothing-written"],"body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["coalesced","with-it"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["pasted"],"body":{"operation":"paste","text":"p"}}
-{"surface":"s1","cids":["invalid"],"body":{"operation":"input"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["written"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["nothing-written"],"body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["coalesced","with-it"],"body":{"operation":"input","actions":[{"type":"insert","text":"\u0000","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["pasted"],"body":{"operation":"paste","text":"p"}}
+{"surface":"s1","root":"/tmp","cids":["invalid"],"body":{"operation":"input"}}
 "#,
     )
     .await;

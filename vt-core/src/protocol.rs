@@ -4513,21 +4513,13 @@ async fn forget_closed_surfaces(
     }
 }
 
-fn local_surface_key(
-    surface_txs: &HashMap<String, mpsc::Sender<Dispatch>>,
-    root: Option<&str>,
-    surface: &str,
-) -> String {
-    if let Some(root) = root {
-        return format!("{root}\0{surface}");
+/// The registry key of a surface of a root. A message without a root has no key of its own: the key without a root matches no
+/// registered surface, so the caller refuses that message before it reaches a session of another root.
+fn local_surface_key(root: Option<&str>, surface: &str) -> String {
+    match root {
+        Some(root) => format!("{root}\0{surface}"),
+        None => format!("\0{surface}"),
     }
-    surface_txs
-        .keys()
-        .find(|key| key.ends_with(&format!("\0{surface}")))
-        .cloned()
-        // default: a surface that came without a root and is not found among the registered keys
-        // gets a key without a root, which the lookup reports as an unknown surface.
-        .unwrap_or_else(|| format!("\0{surface}"))
 }
 
 /// Asynchronous work per surface. It owns the engine and the daemon connection, and processes
@@ -7219,8 +7211,14 @@ where
                 }
 
                 if env.closed == Some(true) {
-                    let registry_key =
-                        local_surface_key(&surface_txs, env.root.as_deref(), &surface_id);
+                    if env.root.is_none() {
+                        let response = json!({"surface": surface_id, "closed": true, "error": format!("message of surface {surface_id} has no root")});
+                        if reply_tx.reply(response).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let registry_key = local_surface_key(env.root.as_deref(), &surface_id);
                     let close_result = close_connection_surface(
                         registry.as_ref(),
                         &mut surface_txs,
@@ -7257,8 +7255,14 @@ where
                     {
                         continue;
                     }
-                    let registry_key =
-                        local_surface_key(&surface_txs, env.root.as_deref(), &surface_id);
+                    if env.root.is_none() {
+                        let response = json!({"surface": surface_id, "body": {"error": "invalidParams", "reason": format!("message of surface {surface_id} has no root")}});
+                        if reply_tx.reply(response).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let registry_key = local_surface_key(env.root.as_deref(), &surface_id);
                     let tx = if let Some(tx) = surface_txs.get(&registry_key) {
                         if let Some(registry) = registry.as_ref() {
                             // default: a surface that recorded no attachment epoch has epoch 0, and

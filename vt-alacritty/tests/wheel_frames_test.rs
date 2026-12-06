@@ -95,14 +95,15 @@ impl Hosted {
     }
 
     async fn send(&mut self, body: Value) {
-        self.write(json!({"surface": "s1", "body": body})).await;
+        self.write(json!({"surface": "s1", "root": "/tmp", "body": body}))
+            .await;
     }
 
     /// Sends the tick of each frame request that waits.
     async fn tick(&mut self) {
         for want in std::mem::take(&mut self.wants) {
             self.ticks += 1;
-            let tick = json!({"surface": "s1", "body": {"image": {"tick": {
+            let tick = json!({"surface": "s1", "root": "/tmp", "body": {"image": {"tick": {
                 "name": want["name"], "generation": want["generation"], "sequence": self.ticks, "refreshRate": 120}}}});
             self.write(tick).await;
         }
@@ -137,7 +138,7 @@ impl Hosted {
                 continue;
             }
             if image["sequence"].is_u64() && image["token"].is_object() {
-                let consumed = json!({"surface": "s1", "body": {"image": {"consumed": {
+                let consumed = json!({"surface": "s1", "root": "/tmp", "body": {"image": {"consumed": {
                     "name": image["name"], "generation": image["generation"], "raster": image["raster"], "sequence": image["sequence"]}}}});
                 self.frames.push(image.clone());
                 self.write(consumed).await;

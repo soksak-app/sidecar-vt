@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S320: root가 없는 메시지는 surface 이름을 적은 오류로 거부되며, 같은 surface id를 가진 다른 root의 session으로 해석되지 않는다. test는 모든 surface 메시지에 root를 보낸다.
 - S170: tests/stand-ins.test.mjs는 항목마다 이유를 적은 tests/stand-ins.json 보류 목록 밖의 stand-in에서 실패한다. test의 inline program과 crate source는 tracked fixture다.
 - S184: 한국어 체크리스트가 영어 체크리스트의 S180, S181, S182 항목을 가진다.
 - S225: process group의 member를 `PROC_PIDT_SHORTBSDINFO`로 읽는다. 그래서 member가 setuid program인 group을 읽어도 더는 `EPERM`으로 실패하지 않는다.

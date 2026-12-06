@@ -259,7 +259,7 @@ fn open_lines(open: Value) -> Vec<Value> {
     body["image"] = json!("view");
     vec![
         json!({"surface": "tab-a", "root": "/tmp", "body": body}),
-        json!({"surface": "tab-a", "body": {"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}}),
+        json!({"surface": "tab-a", "root": "/tmp", "body": {"image": {"configure": {"name": "view", "generation": 1, "raster": 1, "width": 800, "height": 384, "scale": 1.0}}}}),
     ]
 }
 

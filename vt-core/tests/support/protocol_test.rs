@@ -19,6 +19,23 @@ fn request_lines<R: AsyncRead + Unpin>(reader: R) -> FramedRead<PolledReader<R>,
     )
 }
 
+/// A message without a root names no root, so it cannot select a session of another project even when two projects hold a surface
+/// with the same id (docs/spec/sidecars.md, messages: each request carries the root of its window).
+#[tokio::test]
+async fn a_root_less_message_never_resolves_to_another_roots_surface() {
+    let (first, _first_rx) = mpsc::channel::<Dispatch>(1);
+    let (second, _second_rx) = mpsc::channel::<Dispatch>(1);
+    let surface_txs = HashMap::from([
+        ("a\0tab-1".to_string(), first),
+        ("b\0tab-1".to_string(), second),
+    ]);
+    let key = local_surface_key(None, "tab-1");
+    assert!(
+        !surface_txs.contains_key(&key),
+        "a message without a root resolved to the registered surface {key:?}"
+    );
+}
+
 #[test]
 fn render_metadata_requires_the_diagnostic_feature_and_startup_trace_directory() {
     assert!(!collect_render_metadata(None));
@@ -636,6 +653,85 @@ async fn a_surface_reopened_after_its_closed_notice_is_not_a_stale_attachment() 
             .iter()
             .all(|line| !line.contains("stale attachment")),
         "the reopened surface was rejected: {replies:?}"
+    );
+}
+
+/// A request without a root names no project, so it is refused with an error that names its surface, and it opens no session.
+#[tokio::test]
+async fn a_request_without_a_root_is_refused_with_its_surface() {
+    let (sender, mut receiver) = mpsc::channel(64);
+    let output = OutputSink::direct(test_connection(sender));
+    run_input_loop(
+        request_lines(
+            (r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh","image":"view"}}"#)
+                .as_bytes(),
+        ),
+        output,
+        ServeOptions {
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
+            owner_close: None,
+            registry: Some(PersistentRegistry::new()),
+            owner: "test-owner".to_string(),
+            log: crate::events::test_support::TestEvents::new().handle(),
+            detach_requests: Arc::new(ImageDetachRequestLedger::default()),
+            submission_observer: None,
+        },
+    )
+    .await
+    .expect("input loop failed");
+    let mut replies = Vec::new();
+    while let Ok(line) = receiver.try_recv() {
+        replies.push(line.text);
+    }
+    assert!(
+        replies
+            .iter()
+            .any(|line| line.contains("message of surface s1 has no root")),
+        "the request without a root was not refused: {replies:?}"
+    );
+    assert!(
+        replies
+            .iter()
+            .all(|line| !line.contains("\"surface\":\"s1\",\"body\":{\"event\"")),
+        "the request without a root opened a session: {replies:?}"
+    );
+}
+
+/// A present empty root is a root of its own: a message of the surface with that root is processed, and is not refused as absent.
+#[tokio::test]
+async fn a_message_with_an_empty_root_is_processed_as_its_own_root() {
+    let (sender, mut receiver) = mpsc::channel(64);
+    let output = OutputSink::direct(test_connection(sender));
+    run_input_loop(
+        request_lines((r#"{"surface":"s2","root":"","closed":true}"#).as_bytes()),
+        output,
+        ServeOptions {
+            engine_factory: Arc::new(|| Box::new(ScriptedEngine::new())),
+            session_port_factory: Arc::new(|| Arc::new(ScriptedSessionPort::new())),
+            owner_close: None,
+            registry: Some(PersistentRegistry::new()),
+            owner: "test-owner".to_string(),
+            log: crate::events::test_support::TestEvents::new().handle(),
+            detach_requests: Arc::new(ImageDetachRequestLedger::default()),
+            submission_observer: None,
+        },
+    )
+    .await
+    .expect("input loop failed");
+    let mut replies = Vec::new();
+    while let Ok(line) = receiver.try_recv() {
+        replies.push(line.text);
+    }
+    assert!(
+        replies.iter().all(|line| !line.contains("has no root")),
+        "a present empty root was refused as absent: {replies:?}"
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|line| line.contains("\"surface\":\"s2\"") && line.contains("\"closed\":true")),
+        "the message with an empty root was not processed: {replies:?}"
     );
 }
 

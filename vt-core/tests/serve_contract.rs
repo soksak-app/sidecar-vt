@@ -384,8 +384,8 @@ impl Engine for ScriptedEngine {
 async fn vendor_event_is_emitted_only_with_the_owning_surface_id() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = br#"{"surface":"owned-surface","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"owned-surface","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"owned-surface","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]7;file:///tmp/project\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"owned-surface","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"owned-surface","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]7;file:///tmp/project\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let (mut to_serve, serve_in) = tokio::io::duplex(16 * 1024);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
@@ -734,8 +734,8 @@ async fn test_a3_input_calls_write() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -775,12 +775,12 @@ async fn test_a3_input_calls_write() {
 async fn the_cids_of_a_request_reach_the_write_it_causes() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","cids":["b1.1"],"body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["b1.2","b1.3"],"body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["b1.4"],"body":{"operation":"paste","text":"one"}}
-{"surface":"s1","cids":["b1.5"],"body":{"operation":"scroll","lines":1,"col":0,"row":0}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","cids":["b1.1"],"body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["b1.2","b1.3"],"body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["b1.4"],"body":{"operation":"paste","text":"one"}}
+{"surface":"s1","root":"/tmp","cids":["b1.5"],"body":{"operation":"scroll","lines":1,"col":0,"row":0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -793,8 +793,10 @@ async fn the_cids_of_a_request_reach_the_write_it_causes() {
     });
     let port_calls = calls.clone();
     let session_port_factory = Arc::new(move || {
-        Arc::new(ScriptedSessionPort::new("cids".to_string(), port_calls.clone()))
-            as Arc<dyn SessionPort>
+        Arc::new(ScriptedSessionPort::new(
+            "cids".to_string(),
+            port_calls.clone(),
+        )) as Arc<dyn SessionPort>
     });
     let events = events_test::TestEvents::new();
     let _ = serve_with_events(
@@ -839,8 +841,8 @@ async fn the_cids_of_a_request_reach_the_write_it_causes() {
 async fn pty_pending_reports_the_session_transport_measurement() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"pty.pending"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"pty.pending"}}
 {"surface":"s2","root":"/tmp","body":{"operation":"pty.pending"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
@@ -883,7 +885,7 @@ async fn pty_pending_reports_the_session_transport_measurement() {
 async fn an_open_without_a_shell_is_rejected_without_a_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -917,7 +919,7 @@ async fn serve_open(open: &str) -> (String, Calls) {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = format!(
         "{open}\n{}\n",
-        r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
@@ -983,9 +985,9 @@ async fn native_input_ack_is_not_reported_as_an_unsolicited_event() {
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -1030,16 +1032,16 @@ async fn each_native_preedit_update_presents_a_fresh_terminal_frame() {
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"하","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":4}}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":5}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"하","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":4}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":5}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -1082,7 +1084,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     let task = tokio::spawn(serve(engine_factory.clone(), serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let initial = next_image_envelope(&mut lines).await;
     let mut sequence = initial["body"]["image"]["sequence"].as_u64().unwrap();
@@ -1091,7 +1093,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     port.echo_input();
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f\u314f\u314f\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f\u314f\u314f\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
         )
         .await
@@ -1122,7 +1124,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         "the six-character input document is the controlled baseline"
     );
     sequence = next;
-    to_serve.write_all(format!("{}\n", r#"{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏㅏ","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
+    to_serve.write_all(format!("{}\n", r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏㅏ","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
     let (next, glyphs, _, _, _, _, _) = next_measured_frame_after(
         &mut lines,
         &mut to_serve,
@@ -1139,7 +1141,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     sequence = next;
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"\u314f\u314f","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"\u314f\u314f","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}
 "#,
         )
         .await
@@ -1157,7 +1159,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         split_echo_glyphs, 10,
         "separate byte delivery and immediate echo retain old preedit glyphs: {screen}"
     );
-    to_serve.write_all(format!("{}\n", r#"{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
+    to_serve.write_all(format!("{}\n", r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
     let (_, cleared_glyphs, _, _, _, _, _) = next_measured_frame_after(
         &mut lines,
         &mut to_serve,
@@ -1176,7 +1178,10 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
 
     // A fresh surface starts from the same six-plus-two state for the combined request.
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(ScriptedSessionPort::new("combined-ime".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new(
+        "combined-ime".into(),
+        calls.clone(),
+    ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let observer_calls = calls.clone();
@@ -1249,7 +1254,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     ));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s2","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s2","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s2","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let initial = next_image_envelope(&mut lines).await;
     let mut sequence = initial["body"]["image"]["sequence"].as_u64().unwrap();
@@ -1258,7 +1263,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
     port.echo_input();
     to_serve
         .write_all(
-            br#"{"surface":"s2","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f\u314f\u314f\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+            br#"{"surface":"s2","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f\u314f\u314f\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
         )
         .await
@@ -1277,7 +1282,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
         "the combined case begins from the same six committed glyphs"
     );
     sequence = next;
-    to_serve.write_all(format!("{}\n", r#"{"surface":"s2","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏㅏ","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
+    to_serve.write_all(format!("{}\n", r#"{"surface":"s2","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏㅏ","markedRange":{"location":0,"length":2},"selectedRange":{"location":2,"length":0},"replacementRange":null,"attributed":false}}}"#).as_bytes()).await.unwrap();
     let (next, glyphs, _, _, _, _, _) = next_measured_frame_after(
         &mut lines,
         &mut to_serve,
@@ -1295,7 +1300,7 @@ async fn one_input_request_applies_resulting_preedit_before_immediate_pty_echo()
 
     let sequence_before_combined = sequence;
     let timeline_start_before_combined = calls.lock().unwrap().timeline.len();
-    to_serve.write_all(br#"{"surface":"s2","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":{"location":0,"length":0},"replacementRange":null,"attributed":false}}}
+    to_serve.write_all(br#"{"surface":"s2","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u314f\u314f","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":{"location":0,"length":0},"replacementRange":null,"attributed":false}}}
 "#).await.unwrap();
     let mut frames = Vec::new();
     loop {
@@ -1423,14 +1428,14 @@ async fn appkit_cancel_operation_is_one_ordered_escape_and_unknown_selectors_are
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","cids":["initial-preedit"],"body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
-{"surface":"s1","cids":["commit-escape"],"body":{"operation":"input","actions":[{"type":"insert","text":"한","replacementRange":null,"attributed":false},{"type":"command","selector":"cancelOperation:"}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
-{"surface":"s1","cids":["cancel-only"],"body":{"operation":"input","actions":[{"type":"command","selector":"cancelOperation:"}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["key-escape"],"body":{"operation":"input","actions":[{"type":"key","key":"Escape","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","cids":["unknown-selector"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":false},{"type":"command","selector":"unsupportedNative:"}],"preedit":{"text":"changed","markedRange":{"location":0,"length":7},"selectedRange":{"location":7,"length":0},"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","cids":["initial-preedit"],"body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","cids":["commit-escape"],"body":{"operation":"input","actions":[{"type":"insert","text":"한","replacementRange":null,"attributed":false},{"type":"command","selector":"cancelOperation:"}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","cids":["cancel-only"],"body":{"operation":"input","actions":[{"type":"command","selector":"cancelOperation:"}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["key-escape"],"body":{"operation":"input","actions":[{"type":"key","key":"Escape","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","cids":["unknown-selector"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":false},{"type":"command","selector":"unsupportedNative:"}],"preedit":{"text":"changed","markedRange":{"location":0,"length":7},"selectedRange":{"location":7,"length":0},"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -1509,8 +1514,8 @@ async fn one_ordered_input_transaction_writes_actions_once_and_applies_final_pre
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","cids":["native-transaction"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true},{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false},{"type":"command","selector":"deleteBackward:"},{"type":"focus","focused":true}],"preedit":{"text":"ㅏㅏㅏ","markedRange":{"location":0,"length":3},"selectedRange":{"location":3,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","cids":["native-transaction"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true},{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false},{"type":"command","selector":"deleteBackward:"},{"type":"focus","focused":true}],"preedit":{"text":"ㅏㅏㅏ","markedRange":{"location":0,"length":3},"selectedRange":{"location":3,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| {
@@ -1595,8 +1600,9 @@ async fn one_ordered_input_transaction_writes_actions_once_and_applies_final_pre
 async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
     let mut grid = ScreenGrid::default();
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port =
-        Arc::new(ScriptedSessionPort::new("ready-echo".to_string(), calls.clone()).with_ready_echo());
+    let port = Arc::new(
+        ScriptedSessionPort::new("ready-echo".to_string(), calls.clone()).with_ready_echo(),
+    );
     port.echo_input();
     let session_port = port.clone();
     let session_port_factory = Arc::new(move || session_port.clone() as Arc<dyn SessionPort>);
@@ -1629,7 +1635,7 @@ async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
     ));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     let open = serde_json::json!({"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}});
-    let configure = serde_json::json!({"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}});
+    let configure = serde_json::json!({"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}});
     to_serve
         .write_all(format!("{}\n{}\n", open, configure).as_bytes())
         .await
@@ -1659,7 +1665,7 @@ async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
     sequence = next;
 
     let preedit = serde_json::json!({"text":"ㅏㅏㅏ","markedRange":{"location":0,"length":3},"selectedRange":{"location":3,"length":0},"replacementRange":null,"attributed":true});
-    let marked = serde_json::json!({"surface":"s1","body":{"operation":"input","actions":[],"preedit":preedit}});
+    let marked = serde_json::json!({"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":preedit}});
     to_serve
         .write_all(format!("{marked}\n").as_bytes())
         .await
@@ -1682,7 +1688,7 @@ async fn ready_pty_echo_is_presented_with_the_transaction_preedit() {
     let frames_before_transaction = frame_records.lock().unwrap().len();
     let acknowledgements_before_transaction = acknowledgements;
     let transaction = serde_json::json!({
-        "surface":"s1",
+        "surface":"s1","root":"/tmp",
         "body":{"operation":"input","actions":[{"type":"insert","text":"ㅏ","replacementRange":null,"attributed":true}],"preedit":preedit}
     });
     to_serve
@@ -1743,9 +1749,9 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
     });
     let requests = [
         serde_json::json!({"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}),
-        serde_json::json!({"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}),
+        serde_json::json!({"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}),
         serde_json::json!({
-            "surface":"s1","cids":["valid-omitted-text"],
+            "surface":"s1","root":"/tmp","cids":["valid-omitted-text"],
             "body":{"operation":"input","actions":[
                 {"type":"key","key":"Enter","shift":false,"alt":false,"ctrl":false},
                 {"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false},
@@ -1754,18 +1760,18 @@ async fn native_non_character_keys_omit_text_and_char_requires_it() {
             ],"preedit":preedit}
         }),
         serde_json::json!({
-            "surface":"s1","cids":["char-missing-text"],
+            "surface":"s1","root":"/tmp","cids":["char-missing-text"],
             "body":{"operation":"input","actions":[{"type":"key","key":"Char","shift":false,"alt":false,"ctrl":false}],"preedit":preedit}
         }),
         serde_json::json!({
-            "surface":"s1","cids":["char-null-text"],
+            "surface":"s1","root":"/tmp","cids":["char-null-text"],
             "body":{"operation":"input","actions":[{"type":"key","key":"Char","text":null,"shift":false,"alt":false,"ctrl":false}],"preedit":preedit}
         }),
         serde_json::json!({
-            "surface":"s1","cids":["nonchar-has-text"],
+            "surface":"s1","root":"/tmp","cids":["nonchar-has-text"],
             "body":{"operation":"input","actions":[{"type":"key","key":"Up","text":"","shift":false,"alt":false,"ctrl":false}],"preedit":preedit}
         }),
-        serde_json::json!({"surface":"s1","body":{"operation":"screen.read"}}),
+        serde_json::json!({"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}),
     ];
     let input = requests
         .iter()
@@ -1818,7 +1824,7 @@ async fn input_write_failure_reports_submitted_batch_and_unknown_progress() {
     let session_port = port.clone();
     let session_port_factory = Arc::new(move || session_port.clone() as Arc<dyn SessionPort>);
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","cids":["write-failure"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true}],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","cids":["write-failure"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true}],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
 "#;
     let mut writer = Vec::new();
     serve(
@@ -1872,9 +1878,9 @@ async fn an_invalid_late_input_action_rejects_the_transaction_before_any_side_ef
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","cids":["compose-only"],"body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","cids":["invalid-late"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true},{"type":"key","key":"Unsupported","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"changed","markedRange":{"location":0,"length":7},"selectedRange":{"location":7,"length":0},"replacementRange":null,"attributed":true}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","cids":["compose-only"],"body":{"operation":"input","actions":[],"preedit":{"text":"ㅎ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","cids":["invalid-late"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":true},{"type":"key","key":"Unsupported","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"changed","markedRange":{"location":0,"length":7},"selectedRange":{"location":7,"length":0},"replacementRange":null,"attributed":true}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -1949,10 +1955,10 @@ async fn an_invalid_marked_range_is_rejected_before_preedit_changes_surface_stat
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":1,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"한","markedRange":{"location":1,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"focus","focused":true}],"preedit":{"text":"한","markedRange":{"location":0,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2017,13 +2023,13 @@ async fn malformed_compose_with_bytes_rejects_without_writing_or_replying_twice(
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
-{"surface":"s1","cids":["malformed-compose-bytes"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":{"location":0,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"ㅏ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+{"surface":"s1","root":"/tmp","cids":["malformed-compose-bytes"],"body":{"operation":"input","actions":[{"type":"insert","text":"x","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":{"location":0,"length":1},"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -2095,10 +2101,10 @@ async fn malformed_bytes_with_compose_do_not_change_preedit_or_reply_twice() {
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","cids":["malformed-bytes-compose"],"body":{"operation":"input","actions":[{"type":"insert","text":7,"replacementRange":null,"attributed":false}],"preedit":{"text":"ㅏ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","cids":["malformed-bytes-compose"],"body":{"operation":"input","actions":[{"type":"insert","text":7,"replacementRange":null,"attributed":false}],"preedit":{"text":"ㅏ","markedRange":{"location":0,"length":1},"selectedRange":{"location":1,"length":0},"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -2169,8 +2175,8 @@ async fn test_paste_writes_ordered_text_using_bracketed_mode() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let scripted_session_id = "test-paste-session".to_string();
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"paste","text":"one\ntwo"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"paste","text":"one\ntwo"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2235,7 +2241,7 @@ async fn test_paste_rejects_non_text_payload() {
 async fn test_bracketed_paste_rejects_embedded_terminator_without_writing() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"operation":"paste","text":"before\u001b[201~after"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"paste","text":"before\u001b[201~after"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2267,7 +2273,7 @@ async fn test_bracketed_paste_rejects_embedded_terminator_without_writing() {
 #[tokio::test]
 async fn test_clipboard_reject_is_an_explicit_protocol_event() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","body":{"operation":"clipboard.reject","requestId":7,"reason":"denied"}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"clipboard.reject","requestId":7,"reason":"denied"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2294,9 +2300,9 @@ async fn test_clipboard_reject_is_an_explicit_protocol_event() {
 
 async fn serve_copy(selection: Option<&str>) -> String {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"copy"}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"copy"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2307,7 +2313,8 @@ async fn serve_copy(selection: Option<&str>) -> String {
         Box::new(engine) as Box<dyn Engine>
     });
     let session_port_factory = Arc::new(move || {
-        Arc::new(ScriptedSessionPort::new("copy".to_string(), calls.clone())) as Arc<dyn SessionPort>
+        Arc::new(ScriptedSessionPort::new("copy".to_string(), calls.clone()))
+            as Arc<dyn SessionPort>
     });
     let _ = serve(
         engine_factory,
@@ -2340,8 +2347,8 @@ async fn serve_scroll(modes: Option<Modes>, requests: &str) -> (String, Vec<Stri
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = format!(
         "{}\n{}\n{}",
-        r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}"#,
-        r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#,
         requests
     );
     let reader = std::io::Cursor::new(input.into_bytes());
@@ -2387,10 +2394,10 @@ async fn a_scroll_moves_the_primary_viewport_and_input_returns_it_to_the_newest_
     // appears as one screen after the answer arrives.
     let (output, viewport, writes) = serve_scroll(
         None,
-        r#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"scroll","lines":3,"col":2,"row":1}}
-{"surface":"s1","body":{"operation":"screen.read"}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":3,"col":2,"row":1}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
     )
     .await;
@@ -2419,8 +2426,8 @@ async fn a_scroll_with_mouse_reporting_writes_wheel_buttons_at_the_pointer_cell(
     };
     let (output, viewport, writes) = serve_scroll(
         Some(modes),
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":2,"col":4,"row":6}}
-{"surface":"s1","body":{"operation":"scroll","lines":-1,"col":4,"row":6}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":4,"row":6}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":-1,"col":4,"row":6}}
 "#,
     )
     .await;
@@ -2447,8 +2454,8 @@ async fn a_scroll_on_the_alternate_screen_writes_cursor_keys() {
     };
     let (output, viewport, writes) = serve_scroll(
         Some(modes),
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":2,"col":0,"row":0}}
-{"surface":"s1","body":{"operation":"scroll","lines":-1,"col":0,"row":0}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":0,"row":0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":-1,"col":0,"row":0}}
 "#,
     )
     .await;
@@ -2467,11 +2474,11 @@ async fn a_scroll_on_the_alternate_screen_writes_cursor_keys() {
 async fn a_viewport_request_moves_the_viewport_to_the_offset_without_writing() {
     let (output, viewport, writes) = serve_scroll(
         None,
-        r#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"viewport","offset":7}}
-{"surface":"s1","body":{"operation":"screen.read"}}
-{"surface":"s1","body":{"operation":"viewport","offset":-1}}
-{"surface":"s1","body":{"operation":"viewport","offset":2.5}}
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"viewport","offset":7}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"viewport","offset":-1}}
+{"surface":"s1","root":"/tmp","body":{"operation":"viewport","offset":2.5}}
 "#,
     )
     .await;
@@ -2493,8 +2500,8 @@ async fn a_scroll_does_not_draw_over_a_raster_the_host_has_not_consumed() {
     // again before that overwrites the raster being copied.
     let (output, viewport, _) = serve_scroll(
         None,
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":3,"col":0,"row":0}}
-{"surface":"s1","body":{"operation":"viewport","offset":1}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":3,"col":0,"row":0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"viewport","offset":1}}
 "#,
     )
     .await;
@@ -2510,8 +2517,8 @@ async fn a_scroll_does_not_draw_over_a_raster_the_host_has_not_consumed() {
 async fn an_invalid_scroll_is_rejected() {
     let (output, viewport, writes) = serve_scroll(
         None,
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":0,"col":0,"row":0}}
-{"surface":"s1","body":{"operation":"scroll","lines":1.5,"col":0,"row":0}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":0,"col":0,"row":0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":1.5,"col":0,"row":0}}
 "#,
     )
     .await;
@@ -2530,8 +2537,8 @@ async fn a_scroll_with_shift_moves_the_viewport_while_mouse_reporting_is_on() {
     };
     let (output, viewport, writes) = serve_scroll(
         Some(modes),
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":true}}
-{"surface":"s1","body":{"operation":"scroll","lines":-1,"col":4,"row":6,"shift":true}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":true}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":-1,"col":4,"row":6,"shift":true}}
 "#,
     )
     .await;
@@ -2556,7 +2563,7 @@ async fn a_scroll_without_shift_under_mouse_reporting_is_written_to_the_program(
     };
     let (output, viewport, writes) = serve_scroll(
         Some(modes),
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":2,"col":4,"row":6}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":4,"row":6}}
 "#,
     )
     .await;
@@ -2577,8 +2584,8 @@ async fn a_scroll_with_a_non_boolean_shift_is_refused() {
     };
     let (output, viewport, writes) = serve_scroll(
         Some(modes),
-        r#"{"surface":"s1","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":1}}
-{"surface":"s1","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":null}}
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":1}}
+{"surface":"s1","root":"/tmp","body":{"operation":"scroll","lines":2,"col":4,"row":6,"shift":null}}
 "#,
     )
     .await;
@@ -2592,12 +2599,12 @@ async fn selection_release_completes_while_the_image_is_not_drawing() {
     // Both copied and empty releases must still finish through the protocol.
     for selected in [Some("selected"), None] {
         let calls = Arc::new(Mutex::new(Calls::default()));
-        let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":false}}}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"selection.start","x":1.0,"y":1.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":25.0,"y":1.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
+        let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":false}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":1.0,"y":1.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":25.0,"y":1.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
 "#;
         let engine_factory = Arc::new(move || {
             let mut engine = ScriptedEngine::new();
@@ -2647,13 +2654,13 @@ async fn selection_release_completes_while_the_image_is_not_drawing() {
 #[tokio::test]
 async fn test_selection_release_emits_one_user_copy_event() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"selection.start","x":1.0,"y":1.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":25.0,"y":1.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":1.0,"y":1.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":25.0,"y":1.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2690,12 +2697,12 @@ async fn test_selection_in_the_region_padding_selects_to_the_last_edge() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     // 801 x 383 pixels is not a multiple of the cell size, so padding remains after the last
     // complete row and column.
-    let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":801,"height":383,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"selection.start","x":1.0,"y":1.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":800.5,"y":382.5}}
-{"surface":"s1","body":{"operation":"selection.update","x":1.0,"y":383.5}}
-{"surface":"s1","body":{"operation":"selection.update","x":1.0,"y":384.0}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":801,"height":383,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":1.0,"y":1.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":800.5,"y":382.5}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":1.0,"y":383.5}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":1.0,"y":384.0}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2749,13 +2756,13 @@ async fn test_selection_in_the_region_padding_selects_to_the_last_edge() {
 #[tokio::test]
 async fn test_blank_selection_release_reports_end_without_copy() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"selection.start","x":700.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":760.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":700.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":760.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2801,18 +2808,18 @@ async fn test_blank_selection_release_reports_end_without_copy() {
 #[tokio::test]
 async fn a_release_during_the_presentation_of_the_previous_release_waits_for_it() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"selection.start","x":700.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":760.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
-{"surface":"s1","body":{"operation":"selection.start","x":700.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":760.0,"y":300.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":4}}}}
+    let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":700.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":760.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":700.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":760.0,"y":300.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":4}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2855,9 +2862,9 @@ async fn test_a7_close_op_ends_the_session() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"close"}}
-{"surface":"s1","body":{"operation":"close"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2913,8 +2920,8 @@ async fn test_a8_closed_surface_closes_session() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","closed":true}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","closed":true}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2963,8 +2970,8 @@ async fn test_a8_closed_surface_closes_session() {
 async fn test_input_not_fed_to_engine() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hello","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hello","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -2992,7 +2999,7 @@ async fn test_input_not_fed_to_engine() {
 async fn test_stdin_eof_terminates_quickly() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -3032,8 +3039,8 @@ async fn test_stdin_eof_terminates_quickly() {
 async fn test_open_and_close_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","closed":true}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","closed":true}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -3060,11 +3067,11 @@ async fn test_open_and_close_session() {
 async fn test_repeated_image_open_resets_native_frame_without_closing_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"reconnect"}}
-{"surface":"s1","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"b","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"reconnect"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"b","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -3113,7 +3120,10 @@ async fn test_repeated_image_open_resets_native_frame_without_closing_session() 
 #[tokio::test]
 async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_attach() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(ScriptedSessionPort::new("detach-session".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new(
+        "detach-session".into(),
+        calls.clone(),
+    ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -3123,7 +3133,7 @@ async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(
@@ -3131,10 +3141,10 @@ async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_
         (Some("view"), Some(1)),
         "the initial frame does not belong to the configured owner: {first}"
     );
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"detach-1","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"detach-1","name":"view","generation":1}}}}
 "#).await.unwrap();
     let detached_line = next_line_except_frame_events(&mut lines).await;
     let detached: serde_json::Value = serde_json::from_str(&detached_line).unwrap();
@@ -3153,9 +3163,9 @@ async fn detaching_an_image_keeps_the_session_for_headless_open_and_later_image_
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
 {"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"close"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
     let second = next_image(&mut lines).await;
     assert_eq!(
@@ -3196,11 +3206,11 @@ async fn an_image_configured_after_a_detach_presents_later_program_output() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_frame_answering_requests(&mut lines, &mut to_serve).await;
     acknowledge_image(&mut to_serve, &first).await;
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"reload","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"reload","name":"view","generation":1}}}}
 "#).await.unwrap();
     let detached = next_image_detach_reply(&mut lines, "reload").await;
     assert_eq!(
@@ -3208,7 +3218,7 @@ async fn an_image_configured_after_a_detach_presents_later_program_output() {
         "{detached}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let configured = next_frame_answering_requests(&mut lines, &mut to_serve).await;
     assert_eq!(configured["body"]["image"]["generation"], 2, "{configured}");
@@ -3231,7 +3241,7 @@ async fn an_image_configured_after_a_detach_presents_later_program_output() {
 
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"close"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#,
         )
         .await
@@ -3257,28 +3267,28 @@ async fn an_image_response_with_wrong_frame_identity_does_not_release_a_newer_pe
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(first["generation"], 1, "{first}");
 
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"reconnect"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"reconnect"}}
 "#,
         )
         .await
         .unwrap();
     wait_for_reply(&mut lines, LettingGo::Reconnect).await;
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let current = next_image(&mut lines).await;
     assert_eq!(current["generation"], 2, "{current}");
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":2,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}},"cids":["stale-response-barrier"]}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":2,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}},"cids":["stale-response-barrier"]}
 "#).await.unwrap();
     let mut stale_frames = Vec::new();
     loop {
@@ -3292,8 +3302,8 @@ async fn an_image_response_with_wrong_frame_identity_does_not_release_a_newer_pe
         }
     }
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"close"}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
     wait_for_reply(&mut lines, LettingGo::Close).await;
     drop(to_serve);
@@ -3323,7 +3333,7 @@ async fn detaching_a_requested_image_before_configure_allows_headless_open_and_r
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"detach":{"request":"requested-detach","name":"view","generation":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"requested-detach","name":"view","generation":1}}}}
 "#).await.unwrap();
     let first = next_image_detach_reply(&mut lines, "requested-detach").await;
     assert_eq!(first["body"]["image"]["detached"]["ok"], true, "{first}");
@@ -3332,8 +3342,8 @@ async fn detaching_a_requested_image_before_configure_allows_headless_open_and_r
         "{first}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"requested-detach","name":"view","generation":1}}}}
-{"surface":"s1","body":{"image":{"detach":{"request":"requested-detach-again","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"requested-detach","name":"view","generation":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"requested-detach-again","name":"view","generation":1}}}}
 "#).await.unwrap();
     let replay = next_image_detach_reply(&mut lines, "requested-detach").await;
     assert_eq!(
@@ -3349,8 +3359,8 @@ async fn detaching_a_requested_image_before_configure_allows_headless_open_and_r
     to_serve
         .write_all(
             br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}},"cids":["headless-input"]}
-{"surface":"s1","body":{"operation":"close"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"a","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}},"cids":["headless-input"]}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#,
         )
         .await
@@ -3387,11 +3397,11 @@ async fn an_image_detach_replay_survives_reconnect_without_a_newer_owner() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"detach":{"request":"retry-after-reconnect","name":"view","generation":1}}}}
-{"surface":"s1","body":{"operation":"reconnect"}}
-{"surface":"s1","body":{"image":{"detach":{"request":"retry-after-reconnect","name":"view","generation":1}}}}
-{"surface":"s1","body":{"operation":"close"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"retry-after-reconnect","name":"view","generation":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"reconnect"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"retry-after-reconnect","name":"view","generation":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
 
     let ack = next_image_detach_reply(&mut lines, "retry-after-reconnect").await;
@@ -3424,7 +3434,7 @@ async fn an_image_detach_request_id_cannot_be_reused_with_another_tuple() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
-    to_serve.write_all(br#"{"surface":"first","body":{"image":{"detach":{"request":"invalid","name":"view","generation":0}}}}
+    to_serve.write_all(br#"{"surface":"first","root":"/tmp","body":{"image":{"detach":{"request":"invalid","name":"view","generation":0}}}}
 "#).await.unwrap();
     // A malformed detach with a readable request answers that request.
     let invalid_line = next_line_except_frame_events(&mut lines).await;
@@ -3438,13 +3448,13 @@ async fn an_image_detach_request_id_cannot_be_reused_with_another_tuple() {
         "{invalid_line}"
     );
 
-    to_serve.write_all(br#"{"surface":"first","body":{"image":{"detach":{"request":"global-request","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"first","root":"/tmp","body":{"image":{"detach":{"request":"global-request","name":"view","generation":1}}}}
 "#).await.unwrap();
     let first = next_image_detach_reply(&mut lines, "global-request").await;
-    to_serve.write_all(br#"{"surface":"first","body":{"image":{"detach":{"request":"global-request","name":"other","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"first","root":"/tmp","body":{"image":{"detach":{"request":"global-request","name":"other","generation":1}}}}
 "#).await.unwrap();
     let second = next_image_detach_reply(&mut lines, "global-request").await;
-    to_serve.write_all(br#"{"surface":"second","body":{"image":{"detach":{"request":"global-request","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"second","root":"/tmp","body":{"image":{"detach":{"request":"global-request","name":"view","generation":1}}}}
 "#).await.unwrap();
     let third = next_image_detach_reply(&mut lines, "global-request").await;
     assert_eq!(first["surface"], "first", "{first}");
@@ -3482,12 +3492,12 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":2,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(first["generation"], 2, "{first}");
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":3,"raster":1,"width":900,"height":432,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"detach":{"request":"stale-two","name":"view","generation":2}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":3,"raster":1,"width":900,"height":432,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"stale-two","name":"view","generation":2}}}}
 "#).await.unwrap();
     let stale = next_image_detach_reply(&mut lines, "stale-two").await;
     assert_eq!(
@@ -3499,14 +3509,14 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
         "{stale}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
     let current = next_image(&mut lines).await;
     assert_eq!(
         current["generation"], 3,
         "a stale detach removed pending generation 3: {current}"
     );
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"stale-two","name":"view","generation":2}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"stale-two","name":"view","generation":2}}}}
 "#).await.unwrap();
     let stale_replay = next_image_detach_reply(&mut lines, "stale-two").await;
     assert_eq!(
@@ -3514,9 +3524,9 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
         "{stale_replay}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"future-four","name":"view","generation":4}}}}
-{"surface":"s1","body":{"image":{"detach":{"request":"wrong-name","name":"other","generation":3}}}}
-{"surface":"s1","body":{"image":{"detach":{"request":"detach-three","name":"view","generation":3}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"future-four","name":"view","generation":4}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"wrong-name","name":"other","generation":3}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"detach-three","name":"view","generation":3}}}}
 "#).await.unwrap();
     let future = next_image_detach_reply(&mut lines, "future-four").await;
     assert_eq!(
@@ -3536,7 +3546,7 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
 
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"close"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#,
         )
         .await
@@ -3556,9 +3566,9 @@ async fn stale_future_and_mismatched_detach_requests_preserve_the_newer_attachme
 async fn test_resize() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -3585,9 +3595,9 @@ async fn test_resize() {
 async fn test_close_session() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","closed":true}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","closed":true}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -3646,7 +3656,7 @@ async fn test_a2_pushed_output_reaches_screen() {
 
     // Sends the open command
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Waits for the state response (it must contain sessionId)
@@ -3661,7 +3671,7 @@ async fn test_a2_pushed_output_reaches_screen() {
     assert_eq!(state_json["body"]["event"], "state", "expected state event");
     // Answers the first presentation as the host does. Output before the answer appears on the
     // screen after the answer arrives.
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
     // Pushes an output event with "hi\r\n"
@@ -3701,7 +3711,7 @@ async fn test_a2_pushed_output_reaches_screen() {
                 .as_u64()
                 .expect("image sequence is missing");
             if sequence > last_consumed {
-                let consumed = serde_json::json!({"surface": "s1", "body": {"image": {"consumed": {
+                let consumed = serde_json::json!({"surface": "s1", "root": "/tmp", "body": {"image": {"consumed": {
                     "name": "view", "generation": 1, "raster": 1, "sequence": sequence
                 }}}});
                 to_serve
@@ -3710,7 +3720,7 @@ async fn test_a2_pushed_output_reaches_screen() {
                     .expect("failed to consume the next image");
                 // The sidecar sends no screen with a frame; a screen read returns the cells.
                 to_serve
-                    .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n")
+                    .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n")
                     .await
                     .expect("failed to read the screen");
                 last_consumed = sequence;
@@ -3752,7 +3762,10 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let scripted_session_id = "test-session-inline-image".to_string();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(ScriptedSessionPort::new(scripted_session_id.clone(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new(
+        scripted_session_id.clone(),
+        calls.clone(),
+    ));
     let port_for_factory = port.clone();
     let factory = Arc::new(move || port_for_factory.clone() as Arc<dyn SessionPort>);
     let (mut to_serve, serve_in) = tokio::io::duplex(1 << 20);
@@ -3762,7 +3775,7 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
 
     to_serve
         .write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#)
         .await
         .unwrap();
@@ -3786,7 +3799,7 @@ async fn test_inline_image_event_is_explicit_and_base64_encoded() {
         // Answers the presentation as the host does. An image event follows the presentation that
         // drew the image (or the drawing error).
         if let Some(sequence) = value["body"]["image"]["sequence"].as_i64() {
-            to_serve.write_all(format!("{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n").as_bytes()).await.unwrap();
+            to_serve.write_all(format!("{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n").as_bytes()).await.unwrap();
         }
         if value["body"]["event"] == "image.inline" {
             assert_eq!(value["body"]["command"], "display");
@@ -3856,16 +3869,17 @@ async fn test_inline_image_delete_is_explicit_for_unowned_names() {
 async fn test_a5_screen_read_returns_current_screen() {
     let input = r#"
 {"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
 
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
+    let session_port: Arc<dyn SessionPort> =
+        Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -3906,14 +3920,15 @@ async fn test_a5_screen_read_returns_current_screen() {
 #[tokio::test]
 async fn test_a6_unknown_op_returns_error() {
     let input = r#"
-{"surface":"s1","body":{"operation":"unknown_operation"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"unknown_operation"}}
 "#;
 
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
 
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
+    let session_port: Arc<dyn SessionPort> =
+        Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -3942,15 +3957,16 @@ async fn test_a6_unknown_op_returns_error() {
 #[tokio::test]
 async fn test_theme_rejects_unknown_mode_without_fallback() {
     let input = r##"
-{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
-{"surface":"s1","body":{"operation":"theme","mode":"sepia","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
-{"surface":"s1","body":{"operation":"theme","mode":"dark"}}
-{"surface":"s1","body":{"operation":"theme","mode":"dark","background":"red","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"sepia","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"dark"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"dark","background":"red","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
 "##;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
+    let session_port: Arc<dyn SessionPort> =
+        Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -3995,13 +4011,14 @@ async fn test_theme_rejects_unknown_mode_without_fallback() {
 #[tokio::test]
 async fn test_cursor_policy_rejects_invalid_values_without_fallback() {
     let input = r#"
-{"surface":"s1","body":{"operation":"cursor","shape":"beam","blink":"Always","interval":750,"idleTimeout":5000,"unfocused":"hollow"}}
-{"surface":"s1","body":{"operation":"cursor","blink":"Sometimes"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"cursor","shape":"beam","blink":"Always","interval":750,"idleTimeout":5000,"unfocused":"hollow"}}
+{"surface":"s1","root":"/tmp","body":{"operation":"cursor","blink":"Sometimes"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
+    let session_port: Arc<dyn SessionPort> =
+        Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -4038,8 +4055,8 @@ async fn test_k1_keys_up_without_app_cursor() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -4077,8 +4094,8 @@ async fn test_k2_keys_up_with_app_cursor() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Up","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -4122,9 +4139,9 @@ async fn test_k3_char_key_encoding() {
 
     // After the native physical key mapping, Ctrl+C is recorded as 0x03 and Ctrl+U as 0x15.
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"c","shift":false,"alt":false,"ctrl":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"u","shift":false,"alt":false,"ctrl":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"c","shift":false,"alt":false,"ctrl":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"u","shift":false,"alt":false,"ctrl":true}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -4160,8 +4177,8 @@ async fn test_k3_char_key_encoding() {
     let scripted_session_id2 = "test-session-2".to_string();
 
     let input2 = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"한","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Char","text":"한","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader2 = std::io::Cursor::new(input2.as_bytes());
     let mut writer2 = Vec::new();
@@ -4200,8 +4217,8 @@ async fn test_k4_unknown_key_returns_error() {
     let scripted_session_id = "test-session".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"key","key":"Nope","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"key","key":"Nope","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -4288,7 +4305,7 @@ async fn test_open_waits_for_host_raster_configuration() {
     assert!(calls.lock().unwrap().opens.is_empty());
 
     to_serve
-        .write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+        .write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#)
         .await
         .unwrap();
@@ -4350,7 +4367,7 @@ async fn test_headless_open_creates_one_session_before_configuration() {
             .is_err()
     );
     assert_eq!(calls.lock().unwrap().opens, vec![(80, 24)]);
-    input.write_all(b"{\"surface\":\"hidden\",\"body\":{\"image\":{\"configure\":{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}\n").await.unwrap();
+    input.write_all(b"{\"surface\":\"hidden\",\"root\":\"/tmp\",\"body\":{\"image\":{\"configure\":{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}\n").await.unwrap();
     let state = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
         .await
         .unwrap()
@@ -4426,7 +4443,7 @@ async fn test_i1_image_envelope_on_output() {
 
     // Opens with an image field
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Waits for the state response
@@ -4578,7 +4595,7 @@ async fn the_image_envelope_carries_a_sealed_memfd_of_the_frame_on_its_own_line(
     });
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     port.push_event(DaemonEvent::Output {
         session_id: session.clone(),
@@ -4669,7 +4686,7 @@ async fn test_i2_no_image_envelope_until_consumed() {
 
     // Opens with an image field
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -4729,7 +4746,7 @@ async fn test_i2_no_image_envelope_until_consumed() {
         image.contains_key("token"),
         "the first envelope contains the native image token"
     );
-    let answer = serde_json::json!({"surface": "s1", "body": {"image": {
+    let answer = serde_json::json!({"surface": "s1", "root": "/tmp", "body": {"image": {
         "error": "stale",
         "name": image["name"],
         "generation": image["generation"],
@@ -4797,7 +4814,7 @@ async fn test_i3_image_response_no_error() {
 
     // Opens with an image field
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -4822,7 +4839,7 @@ async fn test_i3_image_response_no_error() {
             .unwrap();
 
     // Test 1: sends a consumed response (no "error")
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
     // Must receive only a screen or image envelope, not an error response
@@ -4847,7 +4864,7 @@ async fn test_i3_image_response_no_error() {
     );
 
     // Test 2: sends an error response
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"error":"forbidden","name":"view","generation":1,"raster":1,"sequence":1}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"error":"forbidden","name":"view","generation":1,"raster":1,"sequence":1}}}
 "#).await.unwrap();
 
     // Must not receive an error response for an unknown operation
@@ -4882,7 +4899,7 @@ async fn test_open_with_image_is_a_request() {
     let scripted_session_id = "test-session-open-image".to_string();
 
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -4959,7 +4976,7 @@ async fn test_configure_with_invalid_width_type() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":"800","height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":"800","height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let error_line = next_line_except_frame_events(&mut lines).await;
@@ -5012,7 +5029,7 @@ async fn test_input_without_bytes_or_keys_rejected() {
 
     // Opens first
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -5026,7 +5043,7 @@ async fn test_input_without_bytes_or_keys_rejected() {
     // Sends an input with neither bytes nor keys
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"input"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input"}}
 "#,
         )
         .await
@@ -5078,7 +5095,7 @@ async fn test_legacy_input_bytes_field_is_rejected() {
 
     // Opens first
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -5092,7 +5109,7 @@ async fn test_legacy_input_bytes_field_is_rejected() {
     // The removed bytes field is rejected instead of being accepted as another wire form.
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"input","bytes":123}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","bytes":123}}
 "#,
         )
         .await
@@ -5144,7 +5161,7 @@ async fn test_legacy_input_keys_field_is_rejected() {
 
     // Opens first
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -5158,7 +5175,7 @@ async fn test_legacy_input_keys_field_is_rejected() {
     // The removed keys field is rejected instead of being accepted as another wire form.
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"input","keys":{"key":"Up"}}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","keys":{"key":"Up"}}}
 "#,
         )
         .await
@@ -5210,7 +5227,7 @@ async fn test_replacement_raster_with_missing_height_is_rejected() {
 
     // Opens first
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line =
@@ -5223,7 +5240,7 @@ async fn test_replacement_raster_with_missing_height_is_rejected() {
     let _initial_image = next_image_envelope(&mut lines).await;
 
     // Sends a new raster without height.
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1024,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1024,"scale":1.0}}}}
 "#).await.unwrap();
 
     let error_line = next_line_except_frame_events(&mut lines).await;
@@ -5281,7 +5298,7 @@ async fn test_cell_dimensions_from_metrics() {
     let height_px = 384u32;
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":2.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":2.0}}}}
 "#).await.unwrap();
 
     let state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -5371,7 +5388,7 @@ async fn test_cell_dimensions_from_metrics() {
     let scale2 = 1.0f32;
 
     to_serve2.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let state_line2 = tokio::time::timeout(std::time::Duration::from_secs(2), lines2.next_line())
@@ -5435,7 +5452,7 @@ async fn test_zero_sized_configuration_is_rejected() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":0,"height":0,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":0,"height":0,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Must receive an error response
@@ -5461,7 +5478,7 @@ async fn test_zero_sized_configuration_is_rejected() {
     }
 
     // The original open request stays pending until a valid host raster arrives.
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -5515,7 +5532,7 @@ async fn test_replacement_raster_with_zero_size_is_rejected() {
 
     // Sends open with the normal size
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Reads the state response
@@ -5526,7 +5543,7 @@ async fn test_replacement_raster_with_zero_size_is_rejected() {
         .unwrap();
     let _initial_image = next_image_envelope(&mut lines).await;
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":0,"height":0,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":0,"height":0,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Reads the response; it must be an error
@@ -5553,7 +5570,7 @@ async fn test_replacement_raster_with_zero_size_is_rejected() {
     // Sends screen.read to verify that the task is still alive
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"screen.read"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#,
         )
         .await
@@ -5590,7 +5607,10 @@ fn open_surface(
 ) {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let port = Arc::new(ScriptedSessionPort::new(session_id.to_string(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new(
+        session_id.to_string(),
+        calls.clone(),
+    ));
     let factory = Arc::new(move || port.clone() as Arc<dyn SessionPort>);
     let (to_serve, serve_in) = tokio::io::duplex(1 << 20);
     let (serve_out, from_serve) = host_output::pair(16 * 1024 * 1024);
@@ -5633,7 +5653,7 @@ async fn test_too_small_raster_opens_at_the_current_grid() {
 
     // This raster has a positive size, but it is too small to hold one terminal cell.
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":3,"height":3,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":3,"height":3,"scale":1.0}}}}
 "#).await.unwrap();
     let state = next_body_with_event(&mut lines, "state").await;
     assert_eq!(
@@ -5644,7 +5664,7 @@ async fn test_too_small_raster_opens_at_the_current_grid() {
     let image = next_image_envelope(&mut lines).await;
     acknowledge_image(&mut to_serve, &image).await;
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let state = next_body_with_event(&mut lines, "state").await;
     assert_ne!(
@@ -5681,8 +5701,8 @@ async fn a_hidden_region_opens_its_session_without_a_configuration() {
         assert_eq!(session["sessionId"], "test-session-hidden");
         assert_eq!(calls.lock().unwrap().opens, vec![(80, 24)]);
 
-        to_serve.write_all(br#"{"surface":"s1","body":{"operation":"paste","text":"x"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+        to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"paste","text":"x"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
         let state = next_body_with_event(&mut lines, "state").await;
         assert_eq!(state["sessionId"], "test-session-hidden");
@@ -5712,9 +5732,9 @@ async fn a_hidden_region_opens_its_session_without_a_configuration() {
 async fn a_region_that_is_not_hidden_opens_at_the_size_of_its_configuration() {
     let (calls, mut to_serve, mut lines, task) = open_surface("test-session-waits");
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":false}}}}
-{"surface":"s1","body":{"image":{"drawing":{"name":"other","generation":1,"drawing":false,"hidden":true}}}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false,"hidden":false}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"other","generation":1,"drawing":false,"hidden":true}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let state = next_body_with_event(&mut lines, "state").await;
     let opened = (
@@ -5753,7 +5773,7 @@ async fn test_sub_cell_replacement_holds_the_grid() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -5774,7 +5794,7 @@ async fn test_sub_cell_replacement_holds_the_grid() {
     let initial_image = next_image_envelope(&mut lines).await;
     acknowledge_image(&mut to_serve, &initial_image).await;
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":3,"height":3,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":3,"height":3,"scale":1.0}}}}
 "#).await.unwrap();
 
     // The sub-cell raster is presented: instead of an error, a state event (same grid) and an image
@@ -6020,7 +6040,7 @@ async fn test_panicking_surface_reports_error() {
 
     // Sends open; the resize must trigger the panic
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Waits for the error event
@@ -6089,7 +6109,7 @@ async fn answer_frame_request(
     let Some(want) = message["body"]["image"].get("want") else {
         return false;
     };
-    let tick = serde_json::json!({"surface": message["surface"], "body": {"image": {"tick": {
+    let tick = serde_json::json!({"surface": message["surface"], "root": "/tmp", "body": {"image": {"tick": {
         "name": want["name"], "generation": want["generation"], "sequence": 1, "refreshRate": 120}}}});
     to_serve
         .write_all(format!("{tick}\n").as_bytes())
@@ -6127,7 +6147,7 @@ async fn next_frame_answering_requests(
 // raster configuration until it is answered.
 async fn acknowledge_image(to_serve: &mut tokio::io::DuplexStream, envelope: &serde_json::Value) {
     let image = &envelope["body"]["image"];
-    let consumed = serde_json::json!({"surface": envelope["surface"], "body": {"image": {"consumed": {
+    let consumed = serde_json::json!({"surface": envelope["surface"], "root": "/tmp", "body": {"image": {"consumed": {
         "name": image["name"], "generation": image["generation"],
         "raster": image["raster"], "sequence": image["sequence"]}}}});
     to_serve
@@ -6178,7 +6198,7 @@ async fn test_replacement_raster_waits_for_prior_transfer() {
 
     // Opens with an 800x384 image
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -6203,9 +6223,9 @@ async fn test_replacement_raster_waits_for_prior_transfer() {
     );
 
     // The host acknowledges the immutable snapshot before it replaces the raster.
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
 "#).await.unwrap();
 
     let image2 = next_image_of_raster(&mut lines, &mut to_serve, 2).await;
@@ -6259,7 +6279,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -6281,7 +6301,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
     );
 
     // Releases sequence 1
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
     // Second image after the release (the frame was empty again)
@@ -6314,7 +6334,7 @@ async fn test_no_image_envelope_while_outstanding_after_release() {
     }
 
     // Releasing sequence 2 presents the content that arrived in the meantime
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
 "#).await.unwrap();
 
     let mut caught_up = false;
@@ -6365,7 +6385,7 @@ async fn test_image_error_response_reenables_drawing() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _state_line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -6386,7 +6406,7 @@ async fn test_image_error_response_reenables_drawing() {
     );
 
     // The host rejects the image
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"error":"scale","name":"view","generation":1,"raster":1,"sequence":1}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"error":"scale","name":"view","generation":1,"raster":1,"sequence":1}}}
 "#).await.unwrap();
 
     // The next output must be drawn again
@@ -6443,7 +6463,7 @@ async fn test_replacement_raster_state_has_cell_dimensions() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
 
     let _open_state = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
@@ -6452,10 +6472,10 @@ async fn test_replacement_raster_state_has_cell_dimensions() {
         .unwrap()
         .unwrap();
     let _initial_image = next_image_envelope(&mut lines).await;
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":1600,"height":768,"scale":1.0}}}}
 "#).await.unwrap();
 
     // Reads up to the state event of the resize. An image made by a cursor tick can arrive first,
@@ -6520,16 +6540,17 @@ async fn test_font_applies_the_first_installed_family_of_a_list() {
     let [first, second] = FONT_FAMILIES;
     let input = format!(
         r#"
-{{"surface":"s1","body":{{"operation":"font","family":"No Such Terminal Font Family;{first}","size":13}}}}
-{{"surface":"s1","body":{{"operation":"font","family":"{second}","size":13}}}}
-{{"surface":"s1","body":{{"operation":"font","family":"No Such Terminal Font Family","size":13}}}}
-{{"surface":"s1","body":{{"operation":"font","family":" ; ","size":13}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"font","family":"No Such Terminal Font Family;{first}","size":13}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"font","family":"{second}","size":13}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"font","family":"No Such Terminal Font Family","size":13}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"font","family":" ; ","size":13}}}}
 "#
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
-    let session_port: Arc<dyn SessionPort> = Arc::new(tracked_session_port::ScriptedSessionPort::new());
+    let session_port: Arc<dyn SessionPort> =
+        Arc::new(tracked_session_port::ScriptedSessionPort::new());
     let session_port_for_factory = session_port.clone();
     let factory = Arc::new(move || session_port_for_factory.clone());
 
@@ -6622,13 +6643,13 @@ async fn test_font_size_sets_the_cell_size() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let initial = next_state(&mut lines, "the open state").await;
     let base = initial["body"]["cellHeight"].as_f64().unwrap();
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"font","family":"Menlo","size":26}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"Menlo","size":26}}
 "#,
         )
         .await
@@ -6641,8 +6662,8 @@ async fn test_font_size_sets_the_cell_size() {
     );
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"font","family":"Menlo","size":0}}
-{"surface":"s1","body":{"operation":"font","family":"Menlo"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"Menlo","size":0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"Menlo"}}
 "#,
         )
         .await
@@ -6733,7 +6754,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     // Reads up to the first presentation of the open. That raster is still in the host.
     loop {
@@ -6762,7 +6783,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
     'fed: loop {
         assert!(reads < 200, "200 screen reads did not show the last output");
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n")
+            .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n")
             .await
             .unwrap();
         reads += 1;
@@ -6792,7 +6813,7 @@ async fn output_while_the_host_holds_a_raster_is_drawn_once_after_the_answer() {
         screens_before, reads,
         "output during a held raster sent screen events besides the read answers"
     );
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
     let mut screens = Vec::new();
     let mut presentations = 0;
@@ -6846,7 +6867,7 @@ async fn the_page_screen_event_carries_only_text_width_links_and_set_attributes(
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     port.push_event(DaemonEvent::Output {
         session_id: session_id.clone(),
@@ -6856,7 +6877,7 @@ async fn the_page_screen_event_carries_only_text_width_links_and_set_attributes(
     let mut grid = ScreenGrid::default();
     for _ in 0..200 {
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n")
+            .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n")
             .await
             .unwrap();
         let line = loop {
@@ -6913,7 +6934,7 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     macro_rules! next {
         () => {
@@ -6929,7 +6950,7 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
     macro_rules! consume {
         ($sequence:expr) => {
             to_serve.write_all(format!(
-                "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{}}}}}}}}}\n",
+                "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{}}}}}}}}}\n",
                 $sequence
             ).as_bytes()).await.unwrap();
         };
@@ -6939,7 +6960,7 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
         rounds += 1;
         assert!(rounds < 20, "the sidecar kept presenting");
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n")
+            .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n")
             .await
             .unwrap();
         let mut presented = false;
@@ -6959,7 +6980,7 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
             break;
         }
     }
-    to_serve.write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"focus\",\"focused\":true}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n").await.unwrap();
+    to_serve.write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"focus\",\"focused\":true}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n").await.unwrap();
     let mut seen = Vec::new();
     let mut presented = false;
     loop {
@@ -6986,16 +7007,16 @@ async fn a_focus_change_presents_its_frame_before_its_acknowledgement() {
 fn mouse(phase: &str, x: f64, pressed: bool, shift: bool) -> String {
     let input_id = uuid::Uuid::new_v4().to_string();
     format!(
-        "{{\"surface\":\"s1\",\"body\":{{\"operation\":\"mouse\",\"inputId\":\"{input_id}\",\"phase\":\"{phase}\",\"x\":{x},\"y\":0.5,\"pressed\":{pressed},\"shift\":{shift},\"alt\":false,\"ctrl\":false}}}}\n"
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"mouse\",\"inputId\":\"{input_id}\",\"phase\":\"{phase}\",\"x\":{x},\"y\":0.5,\"pressed\":{pressed},\"shift\":{shift},\"alt\":false,\"ctrl\":false}}}}\n"
     )
 }
 
 fn selection(operation: &str, x: f64) -> String {
     if operation == "selection.end" {
-        return "{\"surface\":\"s1\",\"body\":{\"operation\":\"selection.end\"}}\n".to_string();
+        return "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"selection.end\"}}\n".to_string();
     }
     format!(
-        "{{\"surface\":\"s1\",\"body\":{{\"operation\":\"{operation}\",\"x\":{x},\"y\":0.5}}}}\n"
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"{operation}\",\"x\":{x},\"y\":0.5}}}}\n"
     )
 }
 
@@ -7076,7 +7097,7 @@ async fn a_reported_click_clears_a_previous_text_selection() {
         selection("selection.start", 0.5),
         selection("selection.end", 0.0),
         mouse("up", 0.5, false, false),
-        "{\"surface\":\"s1\",\"body\":{\"operation\":\"copy\"}}\n".to_string(),
+        "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"copy\"}}\n".to_string(),
     ]
     .concat();
     let (output, _, writes) = serve_scroll(Some(modes), &requests).await;
@@ -7119,7 +7140,7 @@ async fn any_motion_tracking_reports_moves_without_a_button_once_per_cell() {
 #[tokio::test]
 async fn an_invalid_mouse_operation_is_rejected() {
     let (output, _, writes) = serve_scroll(None,
-        "{\"surface\":\"s1\",\"body\":{\"operation\":\"mouse\",\"phase\":\"hover\",\"x\":1,\"y\":1,\"pressed\":false,\"shift\":false,\"alt\":false,\"ctrl\":false}}\n").await;
+        "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"mouse\",\"phase\":\"hover\",\"x\":1,\"y\":1,\"pressed\":false,\"shift\":false,\"alt\":false,\"ctrl\":false}}\n").await;
     assert!(output.contains("mouse requires phase"), "{output}");
     assert!(writes.is_empty());
 }
@@ -7128,7 +7149,7 @@ async fn an_invalid_mouse_operation_is_rejected() {
 async fn focus_changes_are_reported_to_a_program_that_enables_focus_reports() {
     let focus = |focused: bool| {
         format!(
-            "{{\"surface\":\"s1\",\"body\":{{\"operation\":\"input\",\"actions\":[{{\"type\":\"focus\",\"focused\":{focused}}}],\"preedit\":{{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}}}}\n"
+            "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"input\",\"actions\":[{{\"type\":\"focus\",\"focused\":{focused}}}],\"preedit\":{{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}}}}\n"
         )
     };
     let requests = [focus(true), focus(true), focus(false)].concat();
@@ -7152,7 +7173,7 @@ async fn focus_changes_are_reported_to_a_program_that_enables_focus_reports() {
 
 #[tokio::test]
 async fn keypad_keys_follow_the_application_keypad_mode() {
-    let keys = "{\"surface\":\"s1\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"key\",\"key\":\"Keypad5\",\"shift\":false,\"alt\":false,\"ctrl\":false},{\"type\":\"key\",\"key\":\"KeypadEnter\",\"shift\":false,\"alt\":false,\"ctrl\":false}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n";
+    let keys = "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"key\",\"key\":\"Keypad5\",\"shift\":false,\"alt\":false,\"ctrl\":false},{\"type\":\"key\",\"key\":\"KeypadEnter\",\"shift\":false,\"alt\":false,\"ctrl\":false}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n";
     let (_, _, writes) = serve_scroll(
         Some(Modes {
             app_keypad: true,
@@ -7181,7 +7202,7 @@ async fn an_inline_image_event_follows_the_presentation_that_draws_the_image() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     // Receives the presentation of the open but does not answer consumed yet. Image output arrives
     // meanwhile.
@@ -7201,7 +7222,7 @@ async fn an_inline_image_event_follows_the_presentation_that_draws_the_image() {
     });
     let consumed = |sequence: i64| {
         format!(
-            "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
+            "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
         )
     };
     let mut seen = Vec::new();
@@ -7263,12 +7284,12 @@ async fn an_undecodable_inline_image_is_rejected_and_the_frame_still_draws() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     let consumed = |sequence: i64| {
         format!(
-            "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
+            "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{sequence}}}}}}}}}\n"
         )
     };
     to_serve
@@ -7334,11 +7355,11 @@ async fn test_selection_points_go_to_the_nearest_cell_edge() {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let cell = soksak_sidecar_vt_core::platform::metrics(13.0, 1.0).cell_width as f64;
     let input = format!(
-        r#"{{"surface":"s1","body":{{"operation":"open","shell":"/bin/sh"}}}}
-{{"surface":"s1","body":{{"image":{{"configure":{{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}}}}}
-{{"surface":"s1","body":{{"operation":"selection.start","x":{},"y":1.0}}}}
-{{"surface":"s1","body":{{"operation":"selection.update","x":{},"y":1.0}}}}
-{{"surface":"s1","body":{{"operation":"selection.update","x":{},"y":1.0}}}}
+        r#"{{"surface":"s1","root":"/tmp","body":{{"operation":"open","shell":"/bin/sh"}}}}
+{{"surface":"s1","root":"/tmp","body":{{"image":{{"configure":{{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"selection.start","x":{},"y":1.0}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"selection.update","x":{},"y":1.0}}}}
+{{"surface":"s1","root":"/tmp","body":{{"operation":"selection.update","x":{},"y":1.0}}}}
 "#,
         cell * 0.4,
         cell * 3.4,
@@ -7380,7 +7401,7 @@ async fn mouse_results_echo_the_requested_input_identity() {
         .iter()
         .enumerate()
         .map(|(index, phase)| {
-            serde_json::json!({"surface":"s1","body": {
+            serde_json::json!({"surface":"s1","root":"/tmp","body": {
                 "operation":"mouse", "inputId":format!("gesture-{index}"), "phase":phase,
                 "x":0.5 + index as f64 * 20.0, "y":0.5, "pressed":*phase != "up",
                 "shift":false,"alt":false,"ctrl":false
@@ -7437,8 +7458,8 @@ async fn a_mouse_result_waits_for_the_write_of_the_earlier_input() {
         events_test::TestEvents::new().handle(),
     ));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
-    let open = r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}"#;
-    let configure = r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#;
+    let open = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}"#;
+    let configure = r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#;
     to_serve
         .write_all(
             format!(
@@ -7483,7 +7504,7 @@ async fn a_mouse_result_waits_for_the_write_of_the_earlier_input() {
 
 #[tokio::test]
 async fn mouse_without_an_input_identity_is_rejected() {
-    let request = serde_json::json!({"surface":"s1","body": {
+    let request = serde_json::json!({"surface":"s1","root":"/tmp","body": {
         "operation":"mouse", "phase":"down", "x":0.5, "y":0.5,
         "pressed":true,"shift":false,"alt":false,"ctrl":false
     }})
@@ -7507,7 +7528,7 @@ async fn mouse_without_an_input_identity_is_rejected() {
 #[tokio::test]
 async fn a_mouse_point_past_the_region_is_accepted_and_a_failure_keeps_its_input_identity() {
     let request = |id: &str, y: f64| {
-        serde_json::json!({"surface":"s1","body": {
+        serde_json::json!({"surface":"s1","root":"/tmp","body": {
             "operation":"mouse", "inputId":id, "phase":"move", "x":1.0, "y":y, "pressed":false,
             "shift":false,"alt":false,"ctrl":false
         }})
@@ -7722,7 +7743,7 @@ async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, rele
     let mark = std::ffi::CString::new(format!("{} {case}", std::process::id())).unwrap();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let id = loop {
         let line = next_line_except_frame_events(&mut lines).await;
@@ -7736,8 +7757,12 @@ async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, rele
     mark_transfer_image(id, &mark);
 
     let request: &[u8] = match letting_go {
-        LettingGo::Close => b"{\"surface\":\"s1\",\"body\":{\"operation\":\"close\"}}\n",
-        LettingGo::Reconnect => b"{\"surface\":\"s1\",\"body\":{\"operation\":\"reconnect\"}}\n",
+        LettingGo::Close => {
+            b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"close\"}}\n"
+        }
+        LettingGo::Reconnect => {
+            b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"reconnect\"}}\n"
+        }
     };
     to_serve.write_all(request).await.unwrap();
     wait_for_reply(&mut lines, letting_go).await;
@@ -7749,8 +7774,8 @@ async fn check_unanswered_transfer(persistent: bool, letting_go: LettingGo, rele
 
     match release {
         Release::Answer => {
-            to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"close"}}
+            to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
             wait_for_reply(&mut lines, LettingGo::Close).await;
             assert_ne!(
@@ -7843,7 +7868,7 @@ async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_
     let mark = std::ffi::CString::new(format!("{} detached transfer", std::process::id())).unwrap();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let frame = next_image(&mut lines).await;
     let id = u32::try_from(
@@ -7854,7 +7879,7 @@ async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_
     .expect("transfer token fits the native identifier");
     mark_transfer_image(id, &mark);
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"detach-transfer","name":"view","generation":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"detach-transfer","name":"view","generation":1}}}}
 "#).await.unwrap();
     let ack = next_image_detach_reply(&mut lines, "detach-transfer").await;
     assert_eq!(ack["body"]["image"]["detached"]["ok"], true, "{ack}");
@@ -7864,8 +7889,8 @@ async fn a_detached_surface_keeps_its_unanswered_transfer_until_the_exact_frame_
         "detach released transfer {id} before the host answered the frame"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"close"}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
     wait_for_reply(&mut lines, LettingGo::Close).await;
     drop(to_serve);
@@ -7908,7 +7933,7 @@ async fn next_image_detach_reply<R: tokio::io::AsyncBufRead + Unpin>(
 
 /// An empty input transaction whose reply carries the `attached` barrier, so the answer shows that
 /// the connection has processed its open.
-const ATTACH_BARRIER: &[u8] = br#"{"surface":"s1","cids":["attached"],"body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+const ATTACH_BARRIER: &[u8] = br#"{"surface":"s1","root":"/tmp","cids":["attached"],"body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
 
 /// Waits for the reply that carries the `cids` barrier.
@@ -7934,7 +7959,10 @@ async fn wait_for_cids_reply<R: tokio::io::AsyncBufRead + Unpin>(
 #[tokio::test]
 async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let port = Arc::new(ScriptedSessionPort::new("stale-epoch".into(), calls.clone()));
+    let port = Arc::new(ScriptedSessionPort::new(
+        "stale-epoch".into(),
+        calls.clone(),
+    ));
     let factory_port = port.clone();
     let factory = Arc::new(move || factory_port.clone() as Arc<dyn SessionPort>);
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
@@ -7987,7 +8015,7 @@ async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     wait_for_cids_reply(&mut second_lines, "attached").await;
 
     first_in
-        .write_all(br#"{"surface":"s1","body":{"image":{"detach":{"request":"stale-detach","name":"view","generation":1}}}}
+        .write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"stale-detach","name":"view","generation":1}}}}
 "#)
         .await
         .unwrap();
@@ -8013,7 +8041,7 @@ async fn a_detach_refused_as_a_stale_attachment_answers_its_request() {
     // The surface is closed through the attached connection, so both connections end.
     second_in
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"close"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#,
         )
         .await
@@ -8058,7 +8086,7 @@ async fn a_malformed_detach_with_a_readable_request_answers_its_request() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"image":{"detach":{"request":"malformed-detach","name":"view","generation":0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"detach":{"request":"malformed-detach","name":"view","generation":0}}}}
 "#).await.unwrap();
     let line = next_line_except_frame_events(&mut lines).await;
     let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -8101,7 +8129,7 @@ async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_
     let mark = std::ffi::CString::new(format!("{} retained raster", std::process::id())).unwrap();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(
@@ -8114,11 +8142,13 @@ async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_
     mark_transfer_image(retained, &mark);
 
     to_serve
-        .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"reconnect\"}}\n")
+        .write_all(
+            b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"reconnect\"}}\n",
+        )
         .await
         .unwrap();
     wait_for_reply(&mut lines, LettingGo::Reconnect).await;
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":2,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let second = next_image(&mut lines).await;
     assert_eq!(
@@ -8127,8 +8157,8 @@ async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_
         "{second}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":2,"sequence":1}}}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":3,"width":800,"height":384,"scale":1.0}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":2,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":3,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     // An answer that does not reach the surface leaves it waiting, and the configure of raster 3
     // draws no frame.
@@ -8140,8 +8170,8 @@ async fn the_answer_of_a_new_raster_is_not_taken_for_a_retained_transfer_of_the_
         "the answer of raster 2 released the retained transfer image of raster 1"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"close"}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#).await.unwrap();
     wait_for_reply(&mut lines, LettingGo::Close).await;
     assert_ne!(
@@ -8159,7 +8189,9 @@ async fn read_screen<R: tokio::io::AsyncBufRead + Unpin>(
     lines: &mut tokio::io::Lines<R>,
 ) -> serde_json::Value {
     to_serve
-        .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n")
+        .write_all(
+            b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n",
+        )
         .await
         .unwrap();
     next_screen_line(lines).await
@@ -8236,7 +8268,7 @@ async fn next_measured_frame_after(
                 images.insert(sequence, counts);
                 // The sidecar sends no screen with a frame. A screen read before the answer names
                 // the frame that shows the screen.
-                let read = serde_json::json!({"surface": message["surface"], "body": {"operation": "screen.read"}});
+                let read = serde_json::json!({"surface": message["surface"], "root": "/tmp", "body": {"operation": "screen.read"}});
                 to_serve
                     .write_all(format!("{read}\n").as_bytes())
                     .await
@@ -8366,7 +8398,7 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":3,"raster":7,"width":805,"height":391,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":3,"raster":7,"width":805,"height":391,"scale":1.0}}}}
 "#).await.unwrap();
     let image_envelope = next_image_envelope(&mut lines).await;
     let image = &image_envelope["body"]["image"];
@@ -8385,7 +8417,7 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     assert_eq!(screen["body"]["render"]["pixel"]["width"], 805);
     assert_eq!(screen["body"]["render"]["pixel"]["height"], 391);
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"operation":"font","family":"Menlo","size":14},"cids":["pending-render-input"]}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"Menlo","size":14},"cids":["pending-render-input"]}
 "#).await.unwrap();
     loop {
         let line = next_line_except_frame_events(&mut lines).await;
@@ -8396,7 +8428,7 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     }
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"screen.read"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#,
         )
         .await
@@ -8425,7 +8457,7 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     acknowledge_image(&mut to_serve, &second_envelope).await;
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"close"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"close"}}
 "#,
         )
         .await
@@ -8450,7 +8482,7 @@ async fn a_screen_read_names_the_answered_frame_that_shows_the_screen() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(
@@ -8459,8 +8491,8 @@ async fn a_screen_read_names_the_answered_frame_that_shows_the_screen() {
         "{first}"
     );
 
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#).await.unwrap();
     let read = next_screen_line(&mut lines).await;
     assert_eq!(
@@ -8487,7 +8519,7 @@ async fn a_screen_read_names_the_next_frame_while_a_change_waits_for_the_answer(
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(
@@ -8500,8 +8532,8 @@ async fn a_screen_read_names_the_next_frame_while_a_change_waits_for_the_answer(
     // changed, and the reply to `screen.read` follows it in the same order as the requests.
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"font","family":"Menlo","size":14}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"font","family":"Menlo","size":14}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#,
         )
         .await
@@ -8536,7 +8568,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
 
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     let first = next_image(&mut lines).await;
     assert_eq!(
@@ -8544,7 +8576,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
         (Some(1), Some(1)),
         "{first}"
     );
-    to_serve.write_all(br#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
 "#).await.unwrap();
 
     // The accepted composition is valid; the test seam fails only the next raster draw.
@@ -8571,7 +8603,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
 
     to_serve
         .write_all(
-            br#"{"surface":"s1","body":{"operation":"screen.read"}}
+            br#"{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#,
         )
         .await
@@ -8614,7 +8646,7 @@ async fn a_failed_draw_keeps_the_screen_unsent_so_the_next_frame_names_it() {
 #[tokio::test]
 async fn an_envelope_with_invalid_cids_is_answered_on_its_surface() {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    let input = r#"{"surface":"s1","cids":[1],"body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+    let input = r#"{"surface":"s1","root":"/tmp","cids":[1],"body":{"operation":"input","actions":[{"type":"insert","text":"hi","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -8654,13 +8686,16 @@ async fn serve_requests(requests: &str) -> String {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let input = format!(
         "{}\n{}",
-        r#"{"surface":"s1","body":{"operation":"open","shell":"/bin/sh"}}"#, requests
+        r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}"#, requests
     );
     let reader = std::io::Cursor::new(input.into_bytes());
     let mut writer = Vec::new();
     let engine_factory = Arc::new(|| Box::new(ScriptedEngine::new()) as Box<dyn Engine>);
     let session_port_factory = Arc::new(move || {
-        Arc::new(ScriptedSessionPort::new("drawing".to_string(), calls.clone())) as Arc<dyn SessionPort>
+        Arc::new(ScriptedSessionPort::new(
+            "drawing".to_string(),
+            calls.clone(),
+        )) as Arc<dyn SessionPort>
     });
     let _ = serve(
         engine_factory,
@@ -8672,13 +8707,13 @@ async fn serve_requests(requests: &str) -> String {
     String::from_utf8(writer).unwrap()
 }
 
-const DRAWING_CONFIGURE: &str = r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#;
+const DRAWING_CONFIGURE: &str = r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#;
 
 #[tokio::test]
 async fn a_region_that_is_not_drawing_gets_no_raster_and_no_screen() {
     let output = serve_requests(&format!(
         "{}\n{}\n",
-        r#"{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
         DRAWING_CONFIGURE
     ))
     .await;
@@ -8701,9 +8736,9 @@ async fn a_region_that_is_not_drawing_gets_no_raster_and_no_screen() {
 async fn a_region_that_draws_again_gets_one_raster_and_no_screen() {
     let output = serve_requests(&format!(
         "{}\n{}\n{}\n",
-        r#"{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
         DRAWING_CONFIGURE,
-        r#"{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":true}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":true}}}}"#,
     ))
     .await;
     assert_eq!(
@@ -8726,9 +8761,9 @@ async fn a_drawing_message_of_an_earlier_generation_is_answered_with_stale_gener
     let output = serve_requests(&format!(
         "{}\n{}\n{}\n{}\n",
         DRAWING_CONFIGURE.replace(r#""generation":1"#, r#""generation":2"#),
-        r#"{"surface":"s1","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
-        r#"{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}"#,
-        r##"{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}"##,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"drawing":{"name":"view","generation":1,"drawing":false}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":2,"raster":1,"sequence":1}}}}"#,
+        r##"{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}"##,
     ))
     .await;
     assert_eq!(
@@ -8793,7 +8828,7 @@ fn stale_generation_answers(output: &str) -> Vec<serde_json::Value> {
 #[tokio::test]
 async fn an_invalid_drawing_message_is_answered_with_invalid_params() {
     let output = serve_requests(
-        "{\"surface\":\"s1\",\"body\":{\"image\":{\"drawing\":{\"name\":\"view\",\"generation\":1,\"drawing\":\"no\"}}}}\n",
+        "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"image\":{\"drawing\":{\"name\":\"view\",\"generation\":1,\"drawing\":\"no\"}}}}\n",
     )
     .await;
     assert!(
@@ -8816,12 +8851,12 @@ async fn a_frame_sends_its_view_when_the_cursor_or_the_scrollback_changes() {
         )) as Arc<dyn SessionPort>
     });
     let input = r##"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
-{"surface":"s1","body":{"operation":"theme","mode":"dark","background":"#101418","foreground":"#e8f5ee","cursor":"#e8f5ee","selection":"#2a3038"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"dark","background":"#101418","foreground":"#e8f5ee","cursor":"#e8f5ee","selection":"#2a3038"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
 "##;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -8889,9 +8924,9 @@ async fn a_frame_sends_no_screen_message_and_a_screen_read_answers_the_full_scre
         )) as Arc<dyn SessionPort>
     });
     let input = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"screen.read"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"screen.read"}}
 "#;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -8967,7 +9002,7 @@ async fn a_reconnect_reports_the_input_that_the_session_holds() {
         let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
         let mut lines = tokio::io::BufReader::new(from_serve).lines();
         to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
         next_image(&mut lines).await;
         port.push_event(DaemonEvent::InputHeld {
@@ -8988,13 +9023,17 @@ async fn a_reconnect_reports_the_input_that_the_session_holds() {
             held_events_until(r#""event":"input_held""#, &mut lines).await;
         }
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"reconnect\"}}\n")
+            .write_all(
+                b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"reconnect\"}}\n",
+            )
             .await
             .unwrap();
         held_events_until(r#""event":"session""#, &mut lines).await;
         // The surface sends what follows the session event before it reads another request.
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"marker\"}}\n")
+            .write_all(
+                b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"marker\"}}\n",
+            )
             .await
             .unwrap();
         let after_reconnect = held_events_until("marker", &mut lines).await;
@@ -9019,13 +9058,13 @@ async fn an_open_without_image_after_a_reconnect_is_accepted() {
     let task = tokio::spawn(serve(engine_factory, serve_in, serve_out, factory));
     let mut lines = tokio::io::BufReader::new(from_serve).lines();
     to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#).await.unwrap();
     next_image(&mut lines).await;
     // The surface answers the empty input after it handled the open, so its reply ends the replies of the open.
-    to_serve.write_all(br#"{"surface":"s1","body":{"operation":"reconnect"}}
+    to_serve.write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"reconnect"}}
 {"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh"}}
-{"surface":"s1","body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#).await.unwrap();
     let mut refusals = Vec::new();
     loop {
@@ -9047,7 +9086,7 @@ async fn an_open_without_image_after_a_reconnect_is_accepted() {
 
 #[tokio::test]
 async fn a_submitted_destructive_command_line_is_refused_and_writes_nothing() {
-    let refused = r#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"rm -rf ~","replacementRange":null,"attributed":false},{"type":"key","key":"Enter","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+    let refused = r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"rm -rf ~","replacementRange":null,"attributed":false},{"type":"key","key":"Enter","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let (output, _, writes) = serve_scroll(None, refused).await;
     assert!(output.contains("\"error\":\"guardRefused\""), "{output}");
@@ -9060,7 +9099,7 @@ async fn a_submitted_destructive_command_line_is_refused_and_writes_nothing() {
 
 #[tokio::test]
 async fn an_ordinary_submitted_command_line_is_written_to_the_session() {
-    let allowed = r#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"ls -la","replacementRange":null,"attributed":false},{"type":"key","key":"Enter","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+    let allowed = r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"ls -la","replacementRange":null,"attributed":false},{"type":"key","key":"Enter","shift":false,"alt":false,"ctrl":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#;
     let (output, _, writes) = serve_scroll(None, allowed).await;
     assert!(!output.contains("guardRefused"), "{output}");
@@ -9092,12 +9131,12 @@ async fn a_frame_sends_its_view_when_a_theme_changes_the_default_background() {
         )) as Arc<dyn SessionPort>
     });
     let input = r##"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
-{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
-{"surface":"s1","body":{"operation":"theme","mode":"dark","background":"#101418","foreground":"#e8f5ee","cursor":"#e8f5ee","selection":"#2a3038"}}
-{"surface":"s1","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":1}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#e8f5ee","foreground":"#12684a","cursor":"#12684a","selection":"#d8dbe4"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":2}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"dark","background":"#101418","foreground":"#e8f5ee","cursor":"#e8f5ee","selection":"#2a3038"}}
+{"surface":"s1","root":"/tmp","body":{"image":{"consumed":{"name":"view","generation":1,"raster":1,"sequence":3}}}}
 "##;
     let reader = std::io::Cursor::new(input.as_bytes());
     let mut writer = Vec::new();
@@ -9156,7 +9195,8 @@ enum Osc11 {
 }
 
 async fn background_view_of_the_frame_that_shows_osc_11(delivery: Osc11) {
-    const READ: &[u8] = b"{\"surface\":\"s1\",\"body\":{\"operation\":\"screen.read\"}}\n";
+    const READ: &[u8] =
+        b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"screen.read\"}}\n";
     let calls = Arc::new(Mutex::new(Calls::default()));
     let port = Arc::new(ScriptedSessionPort::new("osc11".to_string(), calls.clone()));
     port.echo_input();
@@ -9201,14 +9241,14 @@ async fn background_view_of_the_frame_that_shows_osc_11(delivery: Osc11) {
     }
     to_serve
         .write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#)
         .await
         .unwrap();
     while !next(&mut lines, &mut to_serve, &mut seen).await["body"]["image"].is_object() {}
     match delivery {
         Osc11::Echo => to_serve
-            .write_all(br#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]11;#102030\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+            .write_all(br#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\u001b]11;#102030\u0007","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#)
             .await
             .unwrap(),
@@ -9321,7 +9361,8 @@ async fn send_messaging_request(
     cid: &str,
     body: serde_json::Value,
 ) {
-    let line = serde_json::json!({"surface": surface, "cids": [cid], "body": body}).to_string();
+    let line = serde_json::json!({"surface": surface, "root": "/tmp", "cids": [cid], "body": body})
+        .to_string();
     to_serve
         .write_all(format!("{line}\n").as_bytes())
         .await
@@ -10101,7 +10142,7 @@ async fn a_persistent_surface_task_that_panics_is_reported_as_an_error_event() {
 async fn open_shell_session(to_serve: &mut tokio::io::DuplexStream) -> String {
     for line in [
         r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/sh","directory":"/tmp","image":"view"}}"#,
-        r#"{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#,
+        r#"{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}"#,
     ] {
         to_serve
             .write_all(format!("{line}\n").as_bytes())
@@ -10118,7 +10159,7 @@ async fn open_shell_session(to_serve: &mut tokio::io::DuplexStream) -> String {
 /// Types `text` into the session of the surface `s1`.
 #[cfg(target_os = "macos")]
 async fn type_into_session(to_serve: &mut tokio::io::DuplexStream, text: &str) {
-    let input = serde_json::json!({"surface": "s1", "body": {"operation": "input", "actions": [{"type": "insert", "text": text, "replacementRange": null, "attributed": false}], "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}});
+    let input = serde_json::json!({"surface": "s1", "root": "/tmp", "body": {"operation": "input", "actions": [{"type": "insert", "text": text, "replacementRange": null, "attributed": false}], "preedit": {"text": "", "markedRange": null, "selectedRange": null, "replacementRange": null, "attributed": false}}});
     to_serve
         .write_all(format!("{input}\n").as_bytes())
         .await

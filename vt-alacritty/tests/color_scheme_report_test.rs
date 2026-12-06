@@ -32,7 +32,7 @@ fn all_levels_policy(directory: &std::path::Path) -> std::path::PathBuf {
 /// generation 1 and raster 1.
 fn consumed(image: u64) -> String {
     format!(
-        "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{image}}}}}}}}}\n"
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{image}}}}}}}}}\n"
     )
 }
 
@@ -112,7 +112,7 @@ async fn a_theme_change_reports_the_scheme_before_the_program_asks_the_new_backg
     });
     let mut answered = 0u64;
     let opening = format!(
-        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
         Value::String(program.to_string_lossy().into_owned())
     );
     to_serve.write_all(opening.as_bytes()).await.unwrap();
@@ -140,7 +140,7 @@ async fn a_theme_change_reports_the_scheme_before_the_program_asks_the_new_backg
         events(&lines, "sidecar.vt.pty_read")
     );
 
-    let theme = r##"{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}
+    let theme = r##"{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}
 "##;
     to_serve.write_all(theme.as_bytes()).await.unwrap();
     let lines = read_until(

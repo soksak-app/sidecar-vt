@@ -84,7 +84,7 @@ struct Service {
 
 impl Service {
     async fn send(&mut self, body: Value) {
-        let line = json!({"surface": "s1", "body": body}).to_string();
+        let line = json!({"surface": "s1", "root": "/tmp", "body": body}).to_string();
         self.to_serve
             .write_all(format!("{line}\n").as_bytes())
             .await

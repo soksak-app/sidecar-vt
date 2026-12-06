@@ -267,7 +267,7 @@ mod session {
             let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
         });
         let opening = format!(
-            "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
+            "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
             Value::String(program.to_string_lossy().into_owned())
         );
         to_serve.write_all(opening.as_bytes()).await.unwrap();
@@ -300,7 +300,7 @@ mod session {
             "the bell without the focus is a notice"
         );
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"insert\",\"text\":\"y\",\"replacementRange\":null,\"attributed\":false}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n")
+            .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"input\",\"actions\":[{\"type\":\"insert\",\"text\":\"y\",\"replacementRange\":null,\"attributed\":false}],\"preedit\":{\"text\":\"\",\"markedRange\":null,\"selectedRange\":null,\"replacementRange\":null,\"attributed\":false}}}\n")
             .await
             .unwrap();
         let mut after = Vec::new();
@@ -319,7 +319,7 @@ mod session {
             "typing ends the notice, and the answer ends the wait"
         );
         to_serve
-            .write_all(b"{\"surface\":\"s1\",\"cids\":[\"read\"],\"body\":{\"operation\":\"program.status.read\"}}\n")
+            .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"cids\":[\"read\"],\"body\":{\"operation\":\"program.status.read\"}}\n")
             .await
             .unwrap();
         let reply = loop {

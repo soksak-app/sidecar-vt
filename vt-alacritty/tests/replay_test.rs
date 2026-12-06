@@ -48,8 +48,8 @@ async fn served_session() -> Vec<Value> {
     to_serve
         .write_all(
             br#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
-{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}
 "#,
         )
         .await
@@ -75,7 +75,7 @@ async fn served_session() -> Vec<Value> {
             while wants.try_recv().is_ok() {
                 ticks += 1;
                 let tick = format!(
-                    "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
+                    "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
                 );
                 to_serve.write_all(tick.as_bytes()).await.unwrap();
             }
@@ -234,12 +234,12 @@ async fn a_gap_in_the_sequences_of_the_inputs_is_an_error() {
 /// generation 1 and raster 1; the service releases its next draw only for an answer that names all four fields.
 fn consumed(image: u64) -> String {
     format!(
-        "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{image}}}}}}}}}\n"
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{image}}}}}}}}}\n"
     )
 }
 
 /// The input line of the service that writes "\u{d55c}a" and a newline to the program.
-const WRITE_LINE: &str = r#"{"surface":"s1","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}"#;
+const WRITE_LINE: &str = r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}"#;
 
 /// The highest sequence among the events of the session that are replay inputs.
 fn last_input(lines: &[Value]) -> u64 {
@@ -306,7 +306,7 @@ async fn viewed_session() -> Vec<Value> {
                 while wants.try_recv().is_ok() {
                     ticks += 1;
                     let tick = format!(
-                        "{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
+                        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"tick\":{{\"name\":\"view\",\"generation\":1,\"sequence\":{ticks},\"refreshRate\":120}}}}}}}}\n"
                     );
                     to_serve.write_all(tick.as_bytes()).await.unwrap();
                 }
@@ -340,7 +340,7 @@ async fn viewed_session() -> Vec<Value> {
         .expect("the step did not finish");
     }
     let opening = r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","shell":"/bin/cat","image":"view"}}
-{"surface":"s1","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
+{"surface":"s1","root":"/tmp","body":{"image":{"configure":{"name":"view","generation":1,"raster":1,"width":800,"height":384,"scale":1.0}}}}
 "#;
     step(
         &log,
@@ -371,7 +371,7 @@ async fn viewed_session() -> Vec<Value> {
         },
     )
     .await;
-    let scroll = "{\"surface\":\"s1\",\"body\":{\"operation\":\"scroll\",\"lines\":5,\"col\":0,\"row\":0}}\n";
+    let scroll = "{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{\"operation\":\"scroll\",\"lines\":5,\"col\":0,\"row\":0}}\n";
     step(
         &log,
         &mut to_serve,
@@ -385,9 +385,9 @@ async fn viewed_session() -> Vec<Value> {
         },
     )
     .await;
-    let select = r#"{"surface":"s1","body":{"operation":"selection.start","x":10.0,"y":20.0}}
-{"surface":"s1","body":{"operation":"selection.update","x":90.0,"y":40.0}}
-{"surface":"s1","body":{"operation":"selection.end"}}
+    let select = r#"{"surface":"s1","root":"/tmp","body":{"operation":"selection.start","x":10.0,"y":20.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.update","x":90.0,"y":40.0}}
+{"surface":"s1","root":"/tmp","body":{"operation":"selection.end"}}
 "#;
     step(
         &log,
@@ -402,7 +402,7 @@ async fn viewed_session() -> Vec<Value> {
         },
     )
     .await;
-    let theme = r##"{"surface":"s1","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}
+    let theme = r##"{"surface":"s1","root":"/tmp","body":{"operation":"theme","mode":"light","background":"#f7f7f5","foreground":"#242424","cursor":"#242424","selection":"#c8ccd8"}}
 "##;
     step(
         &log,

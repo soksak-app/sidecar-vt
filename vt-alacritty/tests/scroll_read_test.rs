@@ -107,7 +107,7 @@ impl Sidecar {
     }
 
     async fn send(&mut self, body: Value) {
-        let line = json!({"surface": "s1", "body": body}).to_string();
+        let line = json!({"surface": "s1", "root": "/tmp", "body": body}).to_string();
         self.to_serve
             .write_all(format!("{line}\n").as_bytes())
             .await
@@ -116,7 +116,7 @@ impl Sidecar {
 
     async fn tick(&mut self, want: &Value) {
         self.ticks += 1;
-        let tick = json!({"surface": "s1", "body": {"image": {"tick": {
+        let tick = json!({"surface": "s1", "root": "/tmp", "body": {"image": {"tick": {
             "name": want["name"], "generation": want["generation"], "sequence": self.ticks, "refreshRate": 120}}}});
         self.to_serve
             .write_all(format!("{tick}\n").as_bytes())
@@ -316,7 +316,7 @@ impl Sidecar {
 
     /// Sends a scroll read by `by` with the correlation identifier `scroll-read`.
     async fn send_read(&mut self, by: i64) {
-        let line = json!({"surface": "s1", "cids": ["scroll-read"],
+        let line = json!({"surface": "s1", "root": "/tmp", "cids": ["scroll-read"],
             "body": {"operation": "screen.scroll.read", "by": by, "quiet": 6}})
         .to_string();
         self.to_serve
