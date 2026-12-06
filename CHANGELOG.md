@@ -1,5 +1,6 @@
 # Changelog
 
+- S324: The `read` of an owned session answers `{from, rows, cells, cursor}`: `cells` gives each visible row as its cells in the form of the rows of `screen.rows`, with `dim` and the other attributes, so the owner tells dim text on an empty input line from typed text. The ranged read is unchanged.
 - S323: A push to main runs only the checks; a person starts a release with `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`.
 - S322: The service installs its handlers of SIGTERM and SIGINT before its start record, so a stop request during its setup ends it through its cleanup: it records its stop and end, removes its endpoint and socket folder and flushes its events. The flush at the exit waits for the answer or the end of the writer, without a time limit.
 - S321: An attached surface of an owned session answers `program.status.read` with the program status of the session it shows and receives that session's `program.status` events; the surface and the session's feed task share one tracker, so a session that reported its state before the attach no longer shows empty records.

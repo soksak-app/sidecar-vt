@@ -809,7 +809,7 @@ fn read_range(body: &Value) -> Result<Option<(u64, u32)>, String> {
 }
 
 /// Answers a `read` of the owner: the absolute line number `from` of the first visible row, the visible rows of the screen
-/// as text and the cursor, zero-based, as `{row, column}`, or
+/// as text, the cells of each of those rows and the cursor, zero-based, as `{row, column}`, or
 /// with `from` and `count` the retained rows `{from, count, rows}` of the primary screen as text.
 async fn read(
     sessions: &Arc<tokio::sync::Mutex<OwnedSessions>>,
@@ -1284,9 +1284,12 @@ async fn feed_engine(
                         screen.scrollback.dropped + u64::from(screen.scrollback.history)
                             - u64::from(screen.scrollback.offset)
                     };
+                    // `cells` gives each row of `rows` as its cells, in the form of the rows of `screen.rows`, so the owner
+                    // tells the style of a text, such as the dim text that a program draws on an empty input line.
                     let body = json!({
                         "from": from,
                         "rows": screen_text(&screen),
+                        "cells": screen.lines,
                         "cursor": {"row": screen.cursor.row, "column": screen.cursor.col},
                     });
                     // default: a reply fails only after the requester stopped waiting, and the requester reports its own end.

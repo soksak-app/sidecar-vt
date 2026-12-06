@@ -2562,3 +2562,94 @@ async fn an_attached_surface_gets_the_program_status_events_of_its_own_session()
         );
     }
 }
+
+impl Service {
+    /// Reads the owned session after each `session.screen` event of a watched session until its rows contain `text`, and returns
+    /// that reply body. The wait is judged by the events of the session: each output that the engine applied sends one, so the
+    /// read after the event of the output that shows `text` answers it.
+    async fn read_when_shown(&mut self, owner: &str, session: &str, text: &str) -> Value {
+        let mut reads = 0;
+        loop {
+            let line = self
+                .lines
+                .next_line()
+                .await
+                .expect("read a line of the service")
+                .expect("the service closed its output");
+            let value: Value = serde_json::from_str(&line).expect("the service writes JSON lines");
+            if value["body"]["event"] != "session.screen" || value["body"]["session"] != session {
+                continue;
+            }
+            reads += 1;
+            let cid = format!("shown-read{reads}");
+            let (body, _) = self
+                .reply_after(
+                    owner,
+                    &cid,
+                    json!({"operation": "read", "session": session}),
+                )
+                .await;
+            if body["rows"].as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.as_str().is_some_and(|row| row.contains(text)))
+            }) {
+                return body;
+            }
+        }
+    }
+}
+
+/// A read gives each visible row as its cells as well, in the form of the rows of `screen.rows`, so the owner tells the dim text
+/// that a program draws on an empty input line from the text that a person typed (docs/spec/vt-core.md#owned-session-operations).
+#[tokio::test]
+async fn read_answers_the_cells_of_each_row_with_their_style() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let session = service
+        .open_session(
+            "o1",
+            "c1",
+            shell_params("read line; printf 'typed\\033[1C\\033[2mhint\\033[0m'; exec cat"),
+        )
+        .await;
+    service.watch("o1", "w1", &session, json!(true)).await;
+    service
+        .send(
+            "o1",
+            "i1",
+            json!({"operation": "input", "session": session, "text": "go\r"}),
+        )
+        .await;
+    let body = service.read_when_shown("o1", &session, "typed hint").await;
+    let rows = body["rows"].as_array().expect("the reply has rows");
+    let cells = body["cells"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the reply has no cells: {body}"));
+    assert_eq!(
+        cells.len(),
+        rows.len(),
+        "one row of cells for each row: {body}"
+    );
+    let row = rows
+        .iter()
+        .position(|row| row == "typed hint")
+        .unwrap_or_else(|| panic!("no row of the output: {body}"));
+    let line = cells[row].as_array().expect("a row of cells is an array");
+    // The row ends at its last written cell, as a row of `screen.rows` does.
+    assert_eq!(line.len(), 10, "the row of cells: {line:?}");
+    // The cell that the program moved over is blank and has no character.
+    assert!(
+        line[5].get("ch").is_none(),
+        "a blank cell has a character: {}",
+        line[5]
+    );
+    let text: String = line
+        .iter()
+        .map(|cell| cell["ch"].as_str().unwrap_or(" "))
+        .collect();
+    assert_eq!(text, "typed hint");
+    for (column, cell) in line.iter().enumerate() {
+        assert_eq!(cell["width"], 1, "cell {column}: {cell}");
+        assert_eq!(cell["dim"], column >= 6, "cell {column}: {cell}");
+        assert_eq!(cell["bold"], false, "cell {column}: {cell}");
+    }
+}

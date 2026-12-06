@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S324: owned session의 `read`는 `{from, rows, cells, cursor}`로 응답한다. `cells`는 보이는 각 행을 `dim`과 다른 속성을 가진 cell로 `screen.rows`의 행과 같은 형태로 주므로, owner는 빈 입력 줄의 dim 텍스트를 입력한 텍스트와 구별한다. 범위 read는 그대로이다.
 - S323: main push는 검사만 실행한다. 사람이 `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`으로 release를 시작한다.
 - S322: 서비스는 SIGTERM과 SIGINT의 handler를 start record보다 먼저 설치하므로, 설정 중의 stop 요청도 정리 경로를 거쳐 서비스를 끝낸다. 서비스는 stop과 end를 기록하고 endpoint와 socket 폴더를 지우며 event를 flush한다. 종료 때의 flush는 writer의 응답이나 끝을 시간 한도 없이 기다린다.
 - S321: attach된 owned session surface는 `program.status.read`에 자신이 보여주는 session의 program status로 답하고 그 session의 `program.status` event를 받는다. Surface와 session의 feed task는 tracker 하나를 공유하므로, attach 전에 state를 보고한 session도 빈 records를 보이지 않는다.
