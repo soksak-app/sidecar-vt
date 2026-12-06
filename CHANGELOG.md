@@ -2,6 +2,7 @@
 
 - S321: An attached surface of an owned session answers `program.status.read` with the program status of the session it shows and receives that session's `program.status` events; the surface and the session's feed task share one tracker, so a session that reported its state before the attach no longer shows empty records.
 - S320: A message without a root is refused with an error that names its surface, and it never resolves to a session of another root with the same surface id; the tests send the root of every surface message.
+- S282: `make test` runs serve_contract with the diagnostics feature, so the diagnostic tests of the file run in its check.
 - S281: The render metadata test answers the frame request of its font change with the host tick, so it reads the image of the change and passes under diagnostics.
 - S280: The serve contract test of a failed draw sends the root of its two composition messages, so the test reaches its draw fault and passes.
 - S279: The close helper of owned_sessions_test sends the root of its surface, so a closed surface detaches its session and the tests that attach after it pass.
