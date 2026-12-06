@@ -1,8 +1,8 @@
-// The check-push target runs the checks that a push needs, and the pre-push hook runs check-push on the pushed range (S72).
+// make check-range checks the commit messages and the checklist history of a range, and no git hook runs at a push (S325).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Prints the recipe of a target without running it; the recipe lines name every command the target runs.
-// MAKEFLAGS and RANGE come from an outer make (the pre-push hook passes RANGE), so they are removed to print the default range.
+// MAKEFLAGS and RANGE may come from an outer make, so they are removed.
 // A make run inside another make prints its directory, so the recipe is printed without it.
 function recipe(target, variables = []) {
   const env = { ...process.env };
@@ -22,17 +22,23 @@ function recipe(target, variables = []) {
   return result.stdout;
 }
 
-// A published commit is kept, so the push checks its message and the checklist history it records; CI runs the tests on
-// the pushed commits.
-test("make check-push runs the commit message check and the checklist history check of the pushed range (S154) and the format check (S236)", { timeout: 30000 }, () => {
-  // The first line is the check-cargo prerequisite, which finds the cargo of the format check.
-  const commands = recipe("check-push").trim().split("\n").filter((line) => !line.startsWith("test -n "));
-  assert.deepEqual(commands.slice(0, 2), [
-    'pnpm exec sok-check commits "origin/main..HEAD"',
-    'pnpm exec sok-check docs --range "origin/main..HEAD"',
+// A published commit is kept, so CI checks the message and the checklist history of each commit since the previous release tag
+// (core docs/spec/installation.md#release-checks); make test runs the format check.
+test("make check-range runs the commit message check and the checklist history check of RANGE (S154, S325)", { timeout: 30000 }, () => {
+  const commands = recipe("check-range", ["RANGE=v0.0.1..HEAD"]).trim().split("\n").filter((line) => !line.startsWith("test -n "));
+  assert.deepEqual(commands, [
+    'pnpm exec sok-check commits "v0.0.1..HEAD"',
+    'pnpm exec sok-check docs --range "v0.0.1..HEAD"',
   ]);
-  assert.equal(commands.length, 3, `make check-push runs three commands: ${commands.join(" | ")}`);
-  assert.match(commands[2], /\bcargo fmt --all --check$/, "make check-push runs the format check of the Rust sources");
+});
+
+test("make check-range without RANGE names its usage and fails (S325)", { timeout: 30000 }, () => {
+  const env = { ...process.env };
+  delete env.MAKEFLAGS;
+  delete env.RANGE;
+  const result = spawnSync("make", ["-s", "--no-print-directory", "check-range"], { cwd: root, encoding: "utf8", timeout: 25000, env });
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /^make check-range RANGE=<revision range>\n/);
 });
 
 test("make build and release pass an explicit diagnostics feature to Cargo (S78)", { timeout: 30000 }, () => {
@@ -53,9 +59,8 @@ test("make build copies the executables from the target directory of Cargo (S159
   assert.match(unnamed, /^cp target\/debug\/sok-vt-replay vt-alacritty\/build\/sok-vt-replay$/m);
 });
 
-test("the pre-push hook runs make check-push on the pushed range (S72)", { timeout: 30000 }, () => {
-  const hook = readFileSync(path.join(root, ".githooks", "pre-push"), "utf8");
-  assert.match(hook, /make -C "\$root" check-push RANGE="\$base\.\.\$local_sha"/);
+test("no git hook runs at a push (S325)", { timeout: 30000 }, () => {
+  assert.equal(existsSync(path.join(root, ".githooks", "pre-push")), false, "a pre-push hook runs checks at a push");
 });
 
 // Each Rust test reports its own result, elapsed time and time limit through cargo-nextest with the declared config (S76).

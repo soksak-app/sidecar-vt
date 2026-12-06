@@ -1,6 +1,6 @@
 # Test, build, and release of the terminal engine sidecar repository (docs/features.md).
 # The release is the npm pack file of vt-alacritty.
-.PHONY: install test build release check-cargo release-candidate repeat check-push install-hooks measure-program-redraw
+.PHONY: install test build release check-cargo release-candidate repeat check-range install-hooks measure-program-redraw
 
 # rustup installs cargo in $(CARGO_HOME)/bin, and in ~/.cargo/bin when CARGO_HOME is unset; a GitHub runner sets CARGO_HOME
 # elsewhere (S165). rustup adds that folder to the shell profile, which the shell of make does not read (S164).
@@ -99,14 +99,13 @@ release-candidate:
 	  test "$$(printf '%s\n' "$$release" | wc -l | tr -d ' ')" = 1 || { echo "release-candidate found multiple VT releases in $(OUT)" >&2; exit 2; }; \
 	  SOKSAK_DIAGNOSTIC_PACKAGE_RELEASE="$$release" node --test --test-concurrency=1 tests/versions.test.mjs tests/diagnostic_package.test.mjs
 
-# The checks that a push needs: the commit messages and the checklist history of the pushed range, because a published
-# commit is kept, and the format of the Rust sources, so that an unformatted source does not reach main; CI runs the
-# tests and the other checks on the pushed commits. The format check reads the Rust sources of the working tree.
-# RANGE holds the commits of the pushed refs; the pre-push hook sets it, and it defaults to origin/main..HEAD.
-check-push: check-cargo
-	pnpm exec sok-check commits "$(or $(RANGE),origin/main..HEAD)"
-	pnpm exec sok-check docs --range "$(or $(RANGE),origin/main..HEAD)"
-	$(CARGO) fmt --all --check
+# The commit messages and the checklist history of RANGE, because a published commit is kept; make test runs the format check.
+# CI runs it on the commits since the previous release tag (core docs/spec/installation.md#release-checks).
+# Example: make check-range RANGE=origin/main..HEAD
+check-range:
+	@test -n "$(RANGE)" || { echo "make check-range RANGE=<revision range>" >&2; exit 2; }
+	pnpm exec sok-check commits "$(RANGE)"
+	pnpm exec sok-check docs --range "$(RANGE)"
 
 # Repeats the tests of PACKAGE, or only the test TEST, COUNT times and reports each run with its elapsed time; the
 # first failing run prints its output and fails. FEATURES selects the package features used by each run. Each run goes
