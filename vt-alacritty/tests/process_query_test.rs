@@ -133,7 +133,7 @@ async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_a
 
     let before = now_ms();
     let opening = format!(
-        "{{\"surface\":\"tab-a\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"tab-a\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
+        "{{\"surface\":\"tab-a\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"tab-a\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
         Value::String(program.to_string_lossy().into_owned())
     );
     to_serve

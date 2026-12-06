@@ -50,7 +50,7 @@ async fn run_case(output: &str) -> (Vec<Value>, bool, Value) {
         let _ = serve(engine_factory, serve_in, serve_out, factory, handle).await;
     });
     let opening = format!(
-        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
+        "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"operation\":\"open\",\"shell\":{},\"image\":\"view\"}}}}\n{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"configure\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"width\":800,\"height\":384,\"scale\":1.0}}}}}}}}\n",
         Value::String(program.to_string_lossy().into_owned())
     );
     to_serve.write_all(opening.as_bytes()).await.unwrap();
@@ -73,7 +73,7 @@ async fn run_case(output: &str) -> (Vec<Value>, bool, Value) {
         }
     }
     to_serve
-        .write_all(b"{\"surface\":\"s1\",\"cids\":[\"read\"],\"body\":{\"operation\":\"shell.state.read\"}}\n")
+        .write_all(b"{\"surface\":\"s1\",\"root\":\"/tmp\",\"cids\":[\"read\"],\"body\":{\"operation\":\"shell.state.read\"}}\n")
         .await
         .unwrap();
     let reply = loop {
