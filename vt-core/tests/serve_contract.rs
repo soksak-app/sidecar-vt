@@ -8444,6 +8444,9 @@ async fn a_screen_read_publishes_render_metadata_for_its_drawn_frame() {
     );
 
     acknowledge_image(&mut to_serve, &image_envelope).await;
+    // The font change asks the host for a display frame; the host answers that request with its tick.
+    let request = next_image_envelope(&mut lines).await;
+    assert!(answer_frame_request(&mut to_serve, &request).await, "{request}");
     let second_envelope = next_image_envelope(&mut lines).await;
     let second_screen = read_screen(&mut to_serve, &mut lines).await;
     let second_image = &second_envelope["body"]["image"];

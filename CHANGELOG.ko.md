@@ -2,6 +2,7 @@
 
 - S321: attach된 owned session surface는 `program.status.read`에 자신이 보여주는 session의 program status로 답하고 그 session의 `program.status` event를 받는다. Surface와 session의 feed task는 tracker 하나를 공유하므로, attach 전에 state를 보고한 session도 빈 records를 보이지 않는다.
 - S320: root가 없는 메시지는 surface 이름을 적은 오류로 거부되며, 같은 surface id를 가진 다른 root의 session으로 해석되지 않는다. test는 모든 surface 메시지에 root를 보낸다.
+- S281: render metadata 테스트가 폰트 변경의 frame 요청에 host tick으로 답해, 변경의 image를 읽고 diagnostics에서 통과한다.
 - S280: 실패한 draw의 serve contract test가 두 조합 메시지에 root를 보내, 테스트가 draw 결함 주입에 도달해 통과한다.
 - S279: owned_sessions_test의 close helper가 surface의 root를 보내므로, 닫힌 surface는 session을 분리하고 그 뒤에 attach하는 test가 통과한다.
 - S170: tests/stand-ins.test.mjs는 항목마다 이유를 적은 tests/stand-ins.json 보류 목록 밖의 stand-in에서 실패한다. test의 inline program과 crate source는 tracked fixture다.
