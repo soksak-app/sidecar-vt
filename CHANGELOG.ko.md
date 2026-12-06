@@ -2,6 +2,7 @@
 
 - S321: attach된 owned session surface는 `program.status.read`에 자신이 보여주는 session의 program status로 답하고 그 session의 `program.status` event를 받는다. Surface와 session의 feed task는 tracker 하나를 공유하므로, attach 전에 state를 보고한 session도 빈 records를 보이지 않는다.
 - S320: root가 없는 메시지는 surface 이름을 적은 오류로 거부되며, 같은 surface id를 가진 다른 root의 session으로 해석되지 않는다. test는 모든 surface 메시지에 root를 보낸다.
+- S284: vt workspace가 CI 형식 검사 `cargo fmt --all -- --check`를 통과한다. rustfmt가 여덟 개 test와 source 파일의 줄을 감싸고 끝 쉼표를 추가했다.
 - S283: serve_contract의 각 wait는 기다리는 event를 이름으로 갖고, 실패하면 서비스의 마지막 줄들과 도착 시각을 보여 준다.
 - S282: `make test`가 diagnostics 기능으로 serve_contract를 실행해, 파일의 진단 test가 검사에서 돈다.
 - S281: render metadata 테스트가 폰트 변경의 frame 요청에 host tick으로 답해, 변경의 image를 읽고 diagnostics에서 통과한다.
