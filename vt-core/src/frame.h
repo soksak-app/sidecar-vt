@@ -2,8 +2,8 @@
 #define SOKSAK_FRAME_H
 
 // The native frame interface. platform/darwin/frame.m implements it with CoreText and IOSurface,
-// platform/linux/frame.c with pango, cairo and a sealed memfd, and platform/windows/frame.c, which creates no frame and no
-// font yet (docs/spec/vt-core.md#windows-platform); vt-core/src/frame.rs calls it.
+// platform/linux/frame.c with pango, cairo and a sealed memfd, and platform/windows/frame.c with GDI, Uniscribe and a
+// section backed by the paging file (docs/spec/vt-core.md#windows-platform); vt-core/src/frame.rs calls it.
 
 #include <stdint.h>
 #include <stddef.h>

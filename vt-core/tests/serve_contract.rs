@@ -33,6 +33,8 @@ use tokio::sync::mpsc;
 const IMAGE_TOKEN_KIND: &str = r#""kind":"iosurface-global""#;
 #[cfg(target_os = "linux")]
 const IMAGE_TOKEN_KIND: &str = r#""kind":"memfd""#;
+#[cfg(windows)]
+const IMAGE_TOKEN_KIND: &str = r#""kind":"section""#;
 
 /// The serve loop with a writer of events in a folder of its own, which lives as long as the loop
 /// runs.
@@ -6528,12 +6530,14 @@ async fn test_replacement_raster_state_has_cell_dimensions() {
     task.await.unwrap().unwrap();
 }
 
-/// Two installed families: the system fonts of macOS, and on Linux the families of the packages that CI installs
-/// (fonts-dejavu-core, fonts-freefont-ttf).
+/// Two installed families: the system fonts of macOS and of Windows, and on Linux the families of the packages that CI
+/// installs (fonts-dejavu-core, fonts-freefont-ttf).
 #[cfg(target_os = "macos")]
 const FONT_FAMILIES: [&str; 2] = ["Menlo", "Courier"];
 #[cfg(target_os = "linux")]
 const FONT_FAMILIES: [&str; 2] = ["DejaVu Sans Mono", "FreeMono"];
+#[cfg(windows)]
+const FONT_FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
 
 #[tokio::test]
 async fn test_font_applies_the_first_installed_family_of_a_list() {

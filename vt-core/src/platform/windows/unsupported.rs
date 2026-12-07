@@ -6,15 +6,6 @@ pub(crate) fn unsupported(operation: &str) -> String {
     format!("{operation}: not implemented on windows")
 }
 
-pub mod frame {
-    /// The token of the image envelope of a frame, a section that Windows does not draw yet.
-    pub(crate) fn image_token(
-        _frame: &crate::frame::Frame,
-    ) -> Result<crate::frame::ImageToken, String> {
-        Err(super::unsupported("the image token of a frame"))
-    }
-}
-
 /// The bytes that the master wrote and the child has not read.
 pub fn pending_input(_master: &dyn portable_pty::MasterPty) -> Result<usize, String> {
     Err(unsupported("read PTY pending input"))

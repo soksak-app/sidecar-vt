@@ -1738,12 +1738,14 @@ fn wide_preedit_glyph_is_not_clipped_by_its_continuation_cell() {
     );
 }
 
-/// Two installed fixed-pitch families of different cell metrics: the system fonts of macOS, and on Linux the families
-/// of the packages that CI installs (fonts-dejavu-core, fonts-freefont-ttf).
+/// Two installed fixed-pitch families of different cell metrics: the system fonts of macOS and of Windows, and on Linux the
+/// families of the packages that CI installs (fonts-dejavu-core, fonts-freefont-ttf).
 #[cfg(target_os = "macos")]
 const FAMILIES: [&str; 2] = ["Menlo", "Courier"];
 #[cfg(target_os = "linux")]
 const FAMILIES: [&str; 2] = ["DejaVu Sans Mono", "FreeMono"];
+#[cfg(windows)]
+const FAMILIES: [&str; 2] = ["Consolas", "Courier New"];
 
 #[test]
 fn a_font_list_uses_the_first_installed_family_and_the_system_font_when_none_is_installed() {

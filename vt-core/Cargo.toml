@@ -42,8 +42,8 @@ which = "8"
 nix = { version = "0.27", features = ["process", "net", "fs", "signal", "socket", "uio", "poll", "event", "inotify"] }
 
 # The calls of Windows (src/platform/windows/): the access lists of the private files, the locks of files, the watch of a
-# folder, the locale, the threads, the processes and their job objects, with the major version of windows that the hosts
-# of core use.
+# folder, the locale, the threads, the processes and their job objects, and the section of a frame, with the major version
+# of windows that the hosts of core use.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
   "Win32_Foundation",
@@ -54,6 +54,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_JobObjects",
+  "Win32_System_Memory",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
   "Win32_System_Threading",

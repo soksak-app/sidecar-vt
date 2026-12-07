@@ -51,7 +51,16 @@ fn main() {
         println!("cargo:rustc-link-lib=m");
     } else if os == "windows" {
         println!("cargo:rerun-if-changed=src/platform/windows/frame.c");
-        build.file("src/platform/windows/frame.c").compile("frame");
+        // C11 makes the initializers of frame.c standard C, which cl otherwise reports as extensions under /W4.
+        build
+            .file("src/platform/windows/frame.c")
+            .std("c11")
+            .compile("frame");
+        // GDI draws the frame into its section, Uniscribe shapes the text, AlphaBlend paints the inline images, and the
+        // Windows Imaging Component, which COM creates, decodes them.
+        for library in ["gdi32", "usp10", "msimg32", "ole32", "windowscodecs"] {
+            println!("cargo:rustc-link-lib={library}");
+        }
     } else {
         panic!("vt-core draws frames on macos, linux and windows, not on {os}");
     }
