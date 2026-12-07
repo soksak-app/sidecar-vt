@@ -285,11 +285,12 @@ unsafe extern "C" {
 }
 
 /// The token of the image envelope of a frame and the descriptor that travels with the line of that envelope (core
-/// docs/spec/sidecars.md#image-envelope): macOS names the IOSurface in the token and sends no descriptor, and Linux sends the
-/// sealed memfd of the frame as the descriptor.
+/// docs/spec/sidecars.md#image-envelope): macOS names the IOSurface in the token and sends no descriptor, Linux sends the
+/// sealed memfd of the frame as the descriptor, and Windows names the handle of the section in the token, which the host
+/// pulls from this process, and sends no descriptor.
 pub struct ImageToken {
     pub token: serde_json::Value,
-    pub descriptor: Option<std::os::fd::OwnedFd>,
+    pub descriptor: Option<crate::platform::Descriptor>,
 }
 
 pub struct Frame {

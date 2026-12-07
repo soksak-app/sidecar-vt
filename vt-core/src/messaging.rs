@@ -6,10 +6,12 @@
 //! is built. The module depends on no engine and no wire: the surface task of the protocol owns one registration and
 //! sends what it returns.
 
+// The identity of a message file as last seen, so that a repeated report of the same content is not a change: the file, its
+// length and the time of its last write, which the platform reads.
+use crate::platform::files::{Stamp, stamp};
 use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
@@ -144,24 +146,6 @@ pub enum Signal {
     Closed,
     /// The watch reported an error, which the caller records.
     Failed(String),
-}
-
-/// The identity of a message file as last seen, so that a repeated report of the same content is not a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    inode: u64,
-    length: u64,
-    modified: (i64, i64),
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
-    // silent: a file that cannot be described is absent, which the caller reports as removed when it was known.
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    metadata.is_file().then(|| Stamp {
-        inode: metadata.ino(),
-        length: metadata.len(),
-        modified: (metadata.mtime(), metadata.mtime_nsec()),
-    })
 }
 
 /// The folder registration of one surface.

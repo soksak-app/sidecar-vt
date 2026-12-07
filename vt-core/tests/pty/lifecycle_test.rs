@@ -1244,7 +1244,7 @@ fn observed_session(
         id: id.to_string(),
         owner: String::new(),
         master: Mutex::new(None),
-        process_group: with_group.then_some(group),
+        process_group: with_group.then_some(Group(group)),
         // This child has no terminal, and these tests read no process list.
         terminal: Err("the session has no terminal".to_string()),
         // This child belongs to no surface.

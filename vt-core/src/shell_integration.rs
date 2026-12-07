@@ -2,10 +2,10 @@
 //! changing the user's files. The scripts are included in the executable and are written to a
 //! temporary directory named by the content hash before a session starts.
 
+use crate::platform::files::{self, Access};
 use portable_pty::CommandBuilder;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const ZSH_ENV: &str = include_str!("shell-integration/zshenv");
@@ -38,8 +38,8 @@ fn content_hash() -> u64 {
     hash
 }
 
-/// Checks that the directory is a 0700 directory owned by this account. Another owner or a symbolic
-/// link is not used.
+/// Checks that the directory is a private directory owned by this account, of mode 0700 on macOS and Linux. Another owner
+/// or a symbolic link is not used.
 fn check_private_directory(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("shell integration directory {}: {error}", path.display()))?;
@@ -49,23 +49,18 @@ fn check_private_directory(path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
-    if metadata.uid() != unsafe { libc::getuid() } {
-        return Err(format!(
-            "shell integration directory {} has another owner",
+    // The platform states why a folder is not private: another owner, or access of other users.
+    match crate::platform::files::private_directory_fault(path, &metadata) {
+        Some(fault) => Err(format!(
+            "shell integration directory {} {fault}",
             path.display()
-        ));
+        )),
+        None => Ok(()),
     }
-    if metadata.permissions().mode() & 0o077 != 0 {
-        return Err(format!(
-            "shell integration directory {} is accessible to other users",
-            path.display()
-        ));
-    }
-    Ok(())
 }
 
 fn private_directory(path: &Path) -> Result<(), String> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
+    match crate::platform::files::create_private_directory(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => {
@@ -82,24 +77,22 @@ fn private_directory(path: &Path) -> Result<(), String> {
 /// temporary file of its own and then renamed, so the replacement happens in one step and sessions
 /// that write it at the same time each rename their own file.
 fn write_file(path: &Path, content: &str) -> Result<(), String> {
-    write_file_with_mode(path, content, 0o600)
+    write_file_with_access(path, content, Access::Private)
 }
 
-/// Writes the file as write_file does, with the permission bits mode; a file with the same contents and another mode is written
-/// again, so an executable keeps its mode.
-fn write_file_with_mode(path: &Path, content: &str, mode: u32) -> Result<(), String> {
+/// Writes the file as write_file does, with the access access; a file with the same contents and another access is written
+/// again, so an executable keeps its access.
+fn write_file_with_access(path: &Path, content: &str, access: Access) -> Result<(), String> {
     // silent: a file that cannot be read is written again below, and a failed write is an error.
     let same = fs::read(path).ok().as_deref() == Some(content.as_bytes())
         // silent: a file whose metadata cannot be read is written again.
-        && fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o777 == mode);
+        && fs::metadata(path).is_ok_and(|metadata| files::has_access(&metadata, access));
     if same {
         return Ok(());
     }
     // default: install_in names a file inside the integration directory, so the path has a parent.
     let directory = path.parent().unwrap_or(Path::new("."));
-    let mut file = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(mode))
-        .tempfile_in(directory)
+    let mut file = files::private_temporary_file_in(directory, access)
         .map_err(|error| format!("write shell integration file {}: {error}", path.display()))?;
     file.write_all(content.as_bytes())
         .map_err(|error| format!("write shell integration file {}: {error}", path.display()))?;
@@ -130,8 +123,12 @@ pub fn install_in(temporary: &Path) -> Result<PathBuf, String> {
     write_file(&root.join("bash-integration.bash"), BASH_INTEGRATION)?;
     let browser = root.join("browser");
     private_directory(&browser)?;
-    write_file_with_mode(&browser.join("soksak-browser"), BROWSER_SCRIPT, 0o700)?;
-    write_file_with_mode(&browser.join("open"), OPEN_SCRIPT, 0o700)?;
+    write_file_with_access(
+        &browser.join("soksak-browser"),
+        BROWSER_SCRIPT,
+        Access::Executable,
+    )?;
+    write_file_with_access(&browser.join("open"), OPEN_SCRIPT, Access::Executable)?;
     Ok(root)
 }
 

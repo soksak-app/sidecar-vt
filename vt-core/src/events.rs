@@ -5,9 +5,8 @@
 //! `log.dropped`. The file is `<log-dir>/vt-<boot>.jsonl`; every event has the layer `sidecar` and a name that starts
 //! with `sidecar.vt.`.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
@@ -219,21 +218,9 @@ fn now_us() -> u64 {
 }
 
 /// The system-wide monotonic clock in nanoseconds, comparable across the processes of one boot (core
-/// docs/spec/logging.md): `CLOCK_UPTIME_RAW` on macOS, which `mach_absolute_time` also reads, and `CLOCK_MONOTONIC` on
-/// Linux.
+/// docs/spec/logging.md), which the platform reads (`crate::platform::system::monotonic_ns`).
 fn mono_ns() -> u64 {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `time` is a valid timespec that lives through the call.
-    #[cfg(target_os = "macos")]
-    let clock = libc::CLOCK_UPTIME_RAW;
-    #[cfg(target_os = "linux")]
-    let clock = libc::CLOCK_MONOTONIC;
-    let status = unsafe { libc::clock_gettime(clock, &mut time) };
-    assert_eq!(status, 0, "the monotonic clock cannot be read");
-    time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
+    crate::platform::system::monotonic_ns()
 }
 
 /// One event waiting for the writer. `seq` is assigned when the writer serializes it.
@@ -452,13 +439,10 @@ impl EventLog {
         if options.generations == 0 {
             return Err("event writer: generations must be positive".into());
         }
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&options.directory)
+        crate::platform::files::create_private_directories(&options.directory)
             .map_err(|e| format!("{}: {e}", options.directory.display()))?;
         // A folder that existed before keeps its mode; the log folder of the contract is private.
-        std::fs::set_permissions(&options.directory, std::fs::Permissions::from_mode(0o700))
+        crate::platform::files::make_private_directory(&options.directory)
             .map_err(|e| format!("{}: {e}", options.directory.display()))?;
         let path = options
             .directory
@@ -1325,9 +1309,10 @@ fn create_log_file(path: &Path, first: &str) -> std::io::Result<File> {
     let folder = path
         .parent()
         .ok_or_else(|| std::io::Error::other(format!("{} has no folder", path.display())))?;
-    let mut staged = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o600))
-        .tempfile_in(folder)?;
+    let mut staged = crate::platform::files::private_temporary_file_in(
+        folder,
+        crate::platform::files::Access::Private,
+    )?;
     staged.write_all(first.as_bytes())?;
     match staged.persist_noclobber(path) {
         Ok(_) => open_log_file(path),
@@ -1342,12 +1327,7 @@ fn create_log_file(path: &Path, first: &str) -> std::io::Result<File> {
 
 /// Opens a file of the writer close-on-exec.
 fn open_log_file(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(libc::O_CLOEXEC)
-        .open(path)
+    crate::platform::files::open_private_append(path)
 }
 
 /// Takes the messages of the queue and writes them in batches. A batch interval starts when the writer wakes for a message

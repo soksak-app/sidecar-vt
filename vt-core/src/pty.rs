@@ -5,18 +5,16 @@
 
 use crate::events::{Events, Level, Subject};
 use crate::platform::pty::{
-    KillResult, kill_process_group, master_stream, pending_input, wait_for_exit,
+    ChildSignal, Group, KillResult, MasterReader, MasterWriter, kill_group, master_stream,
+    pending_input, signal_child, wait_for_exit,
 };
 use crate::protocol::DaemonEvent;
-use nix::sys::signal::Signal;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
-use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use tokio::io::unix::AsyncFd;
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -29,14 +27,14 @@ pub fn resolve_shell(request: &str) -> Result<String, String> {
     } else {
         request.to_string()
     };
-    if !shell.starts_with('/') {
+    let path = std::path::Path::new(&shell);
+    if !path.is_absolute() {
         return Err(format!("terminal shell {shell:?} is not an absolute path"));
     }
-    let path = std::path::Path::new(&shell);
     if !path.is_file() {
         return Err(format!("terminal shell {shell:?} is not a file"));
     }
-    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK)
+    crate::platform::pty::check_executable(path)
         .map_err(|error| format!("terminal shell {shell:?} is not executable: {error}"))?;
     Ok(shell)
 }
@@ -48,7 +46,7 @@ pub fn resolve_program(
     program: &str,
     working_directory: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
-    let found = if program.contains('/') {
+    let found = if program.contains(std::path::is_separator) {
         which::which(working_directory.join(program))
     } else {
         which::which(program)
@@ -62,7 +60,7 @@ pub fn resolve_program(
 /// The directory the shell starts in. It must be the absolute path of an existing directory, and an
 /// error is returned instead of substituting another directory.
 pub fn resolve_directory(request: &str) -> Result<String, String> {
-    if !request.starts_with('/') {
+    if !std::path::Path::new(request).is_absolute() {
         return Err(format!(
             "terminal directory {request:?} is not an absolute path"
         ));
@@ -151,7 +149,7 @@ struct Session {
     id: String,
     owner: String,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    process_group: Option<i32>,
+    process_group: Option<Group>,
     /// The shell, which is the session leader, and the device of its controlling terminal, which
     /// is the terminal of the session, read when the shell starts, or the failure of that read (core
     /// docs/spec/process-list.md#members). The device stays readable after the shell ends.
@@ -388,7 +386,7 @@ impl PtyService {
         rows: u16,
         events: mpsc::Sender<DaemonEvent>,
     ) -> Result<String, String> {
-        let mut command = CommandBuilder::new_default_prog();
+        let mut command = crate::platform::pty::shell_command(shell);
         self.apply_environment(&mut command);
         for (name, value) in owner.env {
             command.env(name, value);
@@ -454,24 +452,32 @@ impl PtyService {
             .slave
             .spawn_command(command)
             .map_err(|error| format!("spawn PTY session: {error}"))?;
+        // The group is read from the child and not from the foreground group of the terminal, which names it only while
+        // the terminal of the child is open: Linux clears it when the last process of the session closes the terminal, so
+        // a child that ended at once would leave no group to kill. A child whose group cannot be made is ended and reaped.
+        let process_group = match Group::of_child(child.as_ref()) {
+            Ok(group) => group,
+            Err(error) => {
+                let ended = child.kill().and_then(|()| child.wait().map(|_| ()));
+                return Err(match ended {
+                    Ok(()) => format!("spawn PTY session: {error}"),
+                    Err(end) => format!("spawn PTY session: {error}; end the child: {end}"),
+                });
+            }
+        };
         let surface_process = if surface.is_empty() {
             None
         } else {
             Some(surface_process_of(surface, child.as_mut())?)
         };
-        // The child starts a new session (setsid) before its program starts, so its process group is its pid. The
-        // foreground group of the terminal names it only while the terminal of the child is open: Linux clears it when
-        // the last process of the session closes the terminal, so a child that ended at once would leave no group to kill.
-        let process_group = child.process_id().map(|pid| pid as i32);
         // The child sets its session and its controlling terminal before its program starts, and the spawn returns after
         // the start, so the device is set.
         let terminal = shell_terminal(child.process_id());
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| format!("start the PTY session task: {error}"))?;
-        let stream = {
+        let (reader, writer) = {
             let _reactor = runtime.enter();
-            AsyncFd::new(master_stream(pair.master.as_ref())?)
-                .map_err(|error| format!("register the PTY master: {error}"))?
+            master_stream(pair.master.as_ref())?
         };
         let (input, input_queue) = mpsc::unbounded_channel();
         let (child_reaped, reaped) = oneshot::channel();
@@ -514,7 +520,8 @@ impl PtyService {
         );
         runtime.spawn(session_io(SessionIo {
             session: session.clone(),
-            stream,
+            reader,
+            writer,
             input_queue,
             output: events,
             reaped,
@@ -669,31 +676,51 @@ impl PtyService {
         }
         session.close.notify_one();
         let kill_result = {
-            // A hangup lets a shell pass the signal to its jobs, which SIGKILL does not.
-            let hangup_result = {
-                let child = session.recover(&session.child, "child");
-                match &child.reaped {
-                    Some(_) => Ok(()),
-                    None => {
-                        signal_child(child.child.as_ref(), Signal::SIGHUP).map(|(pid, result)| {
-                            record_kill(&session, "child", pid, "SIGHUP", result);
-                        })
-                    }
-                }
-            };
-            // timer bound child exit: a program that ignores SIGHUP produces no event, so this wait has a time limit. A
-            // shell passes the hangup to its jobs while its terminal is open.
-            drop(
-                session
-                    .wait_reaped_for(session.recover(&session.child, "child"), CLOSE_HANGUP_WAIT),
-            );
-            let process_group_result = kill_process_group(session.process_group);
-            if let (Ok(result), Some(group)) = (&process_group_result, session.process_group) {
-                record_kill(&session, "process group", group, "SIGKILL", *result);
+            // A hangup lets a shell pass the signal to its jobs, which SIGKILL does not. A platform without signals has no
+            // hangup (crate::platform::pty::HANGS_UP), and the close of its terminal below ends the attached programs.
+            let hangup_result =
+                if crate::platform::pty::HANGS_UP {
+                    let child = session.recover(&session.child, "child");
+                    let signal = ChildSignal::Hangup;
+                    let result = match &child.reaped {
+                        Some(_) => Ok(()),
+                        None => signal_child(child.child.as_ref(), signal).map(|(pid, result)| {
+                            record_kill(
+                                &session,
+                                "child",
+                                pid,
+                                crate::platform::pty::signal_name(signal),
+                                result,
+                            );
+                        }),
+                    };
+                    drop(child);
+                    // timer bound child exit: a program that ignores SIGHUP produces no event, so this wait has a time limit. A shell
+                    // passes the hangup to its jobs while its terminal is open.
+                    drop(session.wait_reaped_for(
+                        session.recover(&session.child, "child"),
+                        CLOSE_HANGUP_WAIT,
+                    ));
+                    result
+                } else {
+                    Ok(())
+                };
+            let process_group_result = kill_group(session.process_group.as_ref());
+            if let (Ok(result), Some(group)) = (&process_group_result, &session.process_group) {
+                record_kill(
+                    &session,
+                    "process group",
+                    group.id(),
+                    crate::platform::pty::GROUP_KILL,
+                    *result,
+                );
             }
             // A process with unread terminal output exits only after that output drains or the
-            // master closes, so the master closes before the wait for the child.
-            session.recover(&session.master, "master").take();
+            // master closes, so the master closes before the wait for the child. The master is
+            // closed after its lock is released, because the close of a pseudoconsole of Windows
+            // waits until the session task stopped reading, and that task takes this lock first.
+            let master = session.recover(&session.master, "master").take();
+            drop(master);
             // A signal to the process group may not reach the child, so SIGKILL is sent to the
             // child by pid, and this returns after the reaper thread reaps the child. The reaper
             // thread waits without holding the child lock and reaps while holding this lock, so a
@@ -703,8 +730,15 @@ impl PtyService {
             let child_result = match &child.reaped {
                 Some(result) => result.clone(),
                 None => {
-                    signal_child(child.child.as_ref(), Signal::SIGKILL).and_then(|(pid, result)| {
-                        record_kill(&session, "child", pid, "SIGKILL", result);
+                    let signal = ChildSignal::Kill;
+                    signal_child(child.child.as_ref(), signal).and_then(|(pid, result)| {
+                        record_kill(
+                            &session,
+                            "child",
+                            pid,
+                            crate::platform::pty::signal_name(signal),
+                            result,
+                        );
                         let child = session.wait_reaped(child);
                         child
                             .reaped
@@ -858,10 +892,11 @@ fn shell_terminal(pid: Option<u32>) -> Result<(i32, u32), String> {
 const CLOSE_HANGUP_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// What the I/O task of a session owns. The session keeps the master for resize and for the
-/// measurement, and the task owns a non-blocking duplicate of it.
+/// measurement, and the task owns the halves of a stream of it.
 struct SessionIo {
     session: Arc<Session>,
-    stream: AsyncFd<File>,
+    reader: MasterReader,
+    writer: MasterWriter,
     input_queue: mpsc::UnboundedReceiver<QueuedWrite>,
     output: mpsc::Sender<DaemonEvent>,
     reaped: oneshot::Receiver<Result<(), String>>,
@@ -914,20 +949,20 @@ async fn session_io(mut io: SessionIo) {
                     Err(_) => consumer_ended = true,
                 }
             }
-            ready = io.stream.readable(), if reading && !held && (permit.is_some() || consumer_ended) => {
-                let mut ready = match ready {
-                    Ok(ready) => ready,
+            read = io.reader.read(&mut buffer), if reading && !held && (permit.is_some() || consumer_ended) => {
+                let read = match read {
+                    Ok(read) => read,
                     Err(error) => {
                         read_failed(&session, &mut permit, &error);
                         reading = false;
                         continue;
                     }
                 };
-                match ready.try_io(|stream| stream.get_ref().read(&mut buffer)) {
-                    Err(_would_block) => {}
+                match read {
+                    None => {}
                     // A read of the master after the last process closed the slave returns 0 on macOS and fails with
                     // EIO on Linux once the output that the terminal held was read; both are the end of the output.
-                    Ok(Ok(0)) => {
+                    Some(Ok(0)) => {
                         session.log.emit_for(
                             Level::Info,
                             "sidecar.vt.pty_eof",
@@ -936,7 +971,7 @@ async fn session_io(mut io: SessionIo) {
                         );
                         reading = false;
                     }
-                    Ok(Err(error)) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {
+                    Some(Err(error)) if crate::platform::pty::is_end_of_terminal(&error) => {
                         session.log.emit_for(
                             Level::Info,
                             "sidecar.vt.pty_eof",
@@ -945,7 +980,7 @@ async fn session_io(mut io: SessionIo) {
                         );
                         reading = false;
                     }
-                    Ok(Ok(size)) => {
+                    Some(Ok(size)) => {
                         session.count_read(size);
                         match permit.take() {
                             Some(reserved) => {
@@ -957,15 +992,17 @@ async fn session_io(mut io: SessionIo) {
                             None => record_dropped_output(&session, size),
                         }
                     }
-                    Ok(Err(error)) => {
+                    Some(Err(error)) => {
                         read_failed(&session, &mut permit, &error);
                         reading = false;
                     }
                 }
             }
-            ready = io.stream.writable(), if !queue.is_empty() && !hung_up => {
-                let mut ready = match ready {
-                    Ok(ready) => ready,
+            // The future of a branch is made also while its condition is false, so an empty queue writes no bytes and the
+            // future is not polled.
+            written = io.writer.write(queue.front().map_or(&[][..], |write| &write.data[write.written..])), if !queue.is_empty() && !hung_up => {
+                let written = match written {
+                    Ok(written) => written,
                     Err(error) => {
                         for write in queue.drain(..) {
                             complete_write(&session, write, Err(format!("write PTY: {error}")));
@@ -973,11 +1010,10 @@ async fn session_io(mut io: SessionIo) {
                         continue;
                     }
                 };
-                let write = queue.front_mut().expect("this branch runs only with queued input");
-                let (data, written) = (write.data.clone(), write.written);
-                match ready.try_io(|stream| stream.get_ref().write(&data[written..])) {
-                    Err(_would_block) => {}
-                    Ok(Ok(size)) => {
+                match written {
+                    None => {}
+                    Some(Ok(size)) => {
+                        let write = queue.front_mut().expect("this branch runs only with queued input");
                         write.written += size;
                         session.queued_input.fetch_sub(size, Ordering::AcqRel);
                         if write.written == write.data.len() {
@@ -985,11 +1021,11 @@ async fn session_io(mut io: SessionIo) {
                             complete_write(&session, write, Ok(()));
                         }
                     }
-                    Ok(Err(error)) if error.kind() == ErrorKind::Interrupted => {}
-                    Ok(Err(error)) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {
+                    Some(Err(error)) if error.kind() == ErrorKind::Interrupted => {}
+                    Some(Err(error)) if crate::platform::pty::is_end_of_terminal(&error) => {
                         hung_up = true;
                     }
-                    Ok(Err(error)) => {
+                    Some(Err(error)) => {
                         let write = queue.pop_front().expect("the front write exists");
                         complete_write(&session, write, Err(format!("write PTY: {error}")));
                     }
@@ -1007,7 +1043,8 @@ async fn session_io(mut io: SessionIo) {
     drop(permit);
     let SessionIo {
         output,
-        stream,
+        mut reader,
+        writer,
         mut input_queue,
         reaped,
         ..
@@ -1026,9 +1063,13 @@ async fn session_io(mut io: SessionIo) {
     for write in queue.drain(..) {
         complete_write(&session, write, Err(reason.to_string()));
     }
-    // The end of the child leaves its last output in the terminal.
+    // The end of the child leaves its last output in the terminal. A platform whose terminal hands that output over only
+    // at the close of its master (Windows) closes the master here.
     let last_output = if !closing {
-        read_remaining_output(&session, stream.get_ref(), &mut buffer)
+        reader
+            .end_of_output(|| session.recover(&session.master, "master").take())
+            .await;
+        read_remaining_output(&session, &mut reader, &mut buffer)
     } else {
         0
     };
@@ -1037,8 +1078,10 @@ async fn session_io(mut io: SessionIo) {
     // Between this close and the end event, a resize or a write of the session fails on the closed
     // master or writer; when the child ended, the reaper recorded it before this task left its loop,
     // and `child_reaped` tells that failure apart from a failure of an open session.
-    session.recover(&session.master, "master").take();
-    drop(stream);
+    let master = session.recover(&session.master, "master").take();
+    drop(master);
+    drop(reader);
+    drop(writer);
     if last_output > 0 {
         buffer.truncate(last_output);
         send_last_output(
@@ -1091,11 +1134,10 @@ fn complete_write(session: &Session, write: QueuedWrite, result: Result<(), Stri
 /// Reads the output that remains in the terminal after the end of the child, until a read returns 0
 /// or would block or the buffer is full, and returns its size. Bytes that a job of the session
 /// writes later are not read: that write fails with EIO or the hangup ends the job.
-fn read_remaining_output(session: &Session, stream: &File, buffer: &mut [u8]) -> usize {
-    let mut stream = stream;
+fn read_remaining_output(session: &Session, reader: &mut MasterReader, buffer: &mut [u8]) -> usize {
     let mut read = 0;
     while read < buffer.len() {
-        match stream.read(&mut buffer[read..]) {
+        match reader.read_now(&mut buffer[read..]) {
             Ok(0) => break,
             Ok(size) => {
                 session.count_read(size);
@@ -1104,7 +1146,7 @@ fn read_remaining_output(session: &Session, stream: &File, buffer: &mut [u8]) ->
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) if error.kind() == ErrorKind::WouldBlock => break,
             // Reading the master after the last slave closed can fail with EIO, which is its end.
-            Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => break,
+            Err(error) if crate::platform::pty::is_end_of_terminal(&error) => break,
             Err(error) => {
                 session.log.emit_for(
                     Level::Info,
@@ -1178,22 +1220,6 @@ fn record_dropped_output(session: &Session, bytes: usize) {
 async fn send_end(session: &Session, output: &mpsc::Sender<DaemonEvent>, event: DaemonEvent) {
     if output.send(event).await.is_err() {
         record_dropped_output(session, 0);
-    }
-}
-
-/// Sends a signal to the child of the session. The caller holds the child lock and has confirmed
-/// that the reaper thread has not reaped the child yet. It returns the result of the signal's
-/// delivery and the pid of the child.
-fn signal_child(child: &(dyn Child + Send), signal: Signal) -> Result<(i32, KillResult), String> {
-    let pid = child
-        .process_id()
-        .ok_or_else(|| "PTY child has no process id".to_string())?;
-    let pid = i32::try_from(pid).map_err(|_| format!("PTY child process id {pid} is invalid"))?;
-    match nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal) {
-        Ok(()) => Ok((pid, KillResult::Sent)),
-        // ESRCH: the child has already ended and waits to be reaped. The reaper thread reaps it.
-        Err(nix::errno::Errno::ESRCH) => Ok((pid, KillResult::NoSuchProcess)),
-        Err(error) => Err(format!("kill PTY child {pid}: {error}")),
     }
 }
 
@@ -1284,7 +1310,8 @@ fn record_kill(session: &Session, target: &str, id: i32, signal: &str, result: K
     );
 }
 
-#[cfg(test)]
+// The sessions of these tests run /bin/sh, /bin/sleep and named pipes of macOS and Linux.
+#[cfg(all(test, unix))]
 #[path = "../tests/pty/lifecycle_test.rs"]
 mod tests;
 
@@ -1292,7 +1319,8 @@ mod tests;
 #[path = "../tests/pty/registry_poison_test.rs"]
 mod registry_poison_test;
 
-#[cfg(test)]
+// The session of this test runs /bin/sh.
+#[cfg(all(test, unix))]
 #[path = "../tests/pty/output_poison_test.rs"]
 mod output_poison_test;
 

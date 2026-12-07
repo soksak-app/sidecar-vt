@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::BufReader;
+use tokio::io::{AsyncWriteExt, BufReader};
 
 fn test_connection(sender: mpsc::Sender<OutputLine>) -> Connection {
     Connection::new(
@@ -735,6 +735,8 @@ async fn a_message_with_an_empty_root_is_processed_as_its_own_root() {
     );
 }
 
+// The connection of this test is a pair of Unix domain sockets.
+#[cfg(unix)]
 async fn retained(
     replies: &mut tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
     request: &str,
@@ -753,6 +755,7 @@ async fn retained(
 
 // After retain closes the surface actions of real PTY sessions on a persistent connection, the
 // input loop must still handle the next request at once.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -817,6 +820,7 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
 // Owner close ends the PTY sessions of that owner. A surface action whose session has ended ends by
 // itself, so when the session ends before the surface action is closed, that close receives no
 // answer (core F98). The close-owner of an open PTY session must answer with success.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn close_owner_closes_open_pty_surfaces_without_error() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};

@@ -1,11 +1,17 @@
 //! The platform code. Each operating system implements the same modules under `platform/<os>/`, and the rest of the
-//! crate reaches them through the names that this module exports.
+//! crate reaches them through the names that this module exports. The modules that macOS and Linux share, because both
+//! are Unix systems with the same calls, live under `platform/unix/`; Windows names an operation that it does not
+//! implement in `platform/windows/unsupported.rs`.
 
 #[cfg(target_os = "macos")]
 pub mod darwin;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod pty;
+#[cfg(unix)]
+pub mod unix;
+#[cfg(windows)]
+pub mod windows;
 
 #[cfg(target_os = "macos")]
 pub use crate::platform::darwin::{
@@ -14,6 +20,13 @@ pub use crate::platform::darwin::{
 #[cfg(target_os = "linux")]
 pub use crate::platform::linux::{
     file_watch, locale, process_group, process_info, process_watch, stall_sample,
+};
+#[cfg(unix)]
+pub use crate::platform::unix::{account, files, service_transport, system};
+#[cfg(windows)]
+pub use crate::platform::windows::{
+    account, file_watch, files, locale, process_group, process_info, process_watch,
+    service_transport, stall_sample, system,
 };
 
 #[cfg(target_os = "macos")]
@@ -24,6 +37,20 @@ pub(crate) use crate::platform::darwin::pending_input::pending_input;
 pub(crate) use crate::platform::linux::frame::image_token;
 #[cfg(target_os = "linux")]
 pub(crate) use crate::platform::linux::unsupported::pending_input;
+#[cfg(windows)]
+pub(crate) use crate::platform::windows::frame::image_token;
+#[cfg(windows)]
+pub(crate) use crate::platform::windows::unsupported::pending_input;
+
+/// The descriptor that travels with the line of an image envelope on the connection of the persistent service: the sealed
+/// memfd of a frame on Linux (core docs/spec/native-surfaces.md#image-frames-on-linux). macOS sends none.
+#[cfg(unix)]
+pub type Descriptor = std::os::fd::OwnedFd;
+
+/// No descriptor travels with a line on Windows: the token of an image envelope names the handle of its section, which the
+/// host pulls from this process (core docs/spec/native-surfaces.md#image-frames-on-windows), so this type has no value.
+#[cfg(windows)]
+pub enum Descriptor {}
 
 pub use crate::frame::{
     FontSelection, Frame, Metrics, TerminalFont, default_font, metrics, metrics_for,

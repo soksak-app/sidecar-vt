@@ -1,19 +1,9 @@
 //! Converts an OSC 7 directory URI to a path on this computer. A directory on another computer has
 //! no path.
 
-/// Host name of this computer (gethostname).
+/// Host name of this computer, which the platform reads (`crate::platform::system::host_name`).
 pub fn host_name() -> Result<String, String> {
-    let mut buffer = [0u8; 256];
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result != 0 {
-        return Err(format!("gethostname: {}", std::io::Error::last_os_error()));
-    }
-    let end = buffer
-        .iter()
-        .position(|byte| *byte == 0)
-        // default: a name that fills the buffer has no NUL, so the whole buffer is the name.
-        .unwrap_or(buffer.len());
-    String::from_utf8(buffer[..end].to_vec()).map_err(|_| "the host name is not UTF-8".to_string())
+    crate::platform::system::host_name()
 }
 
 fn decode(path: &str) -> Result<String, String> {

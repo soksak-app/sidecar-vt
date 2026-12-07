@@ -2,19 +2,17 @@
 
 use crate::events::{Events, Level};
 use crate::platform::file_watch::{Change, Changed, Failed, watch_file};
+use crate::platform::files;
+/// The termination requests of the process, which the platform delivers (docs/spec/vt-core.md#windows-platform).
+pub use crate::platform::service_transport::Termination;
+use crate::platform::service_transport::{Listener, previous_folder};
 use crate::protocol::{LocalSessionPort, PersistentOwner, PersistentRegistry, serve_with_registry};
-use nix::errno::Errno;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
-use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::task::JoinSet;
 use tokio::time::{Duration, timeout};
 use uuid::Uuid;
@@ -57,7 +55,9 @@ pub struct AlreadyRunning {
 struct ServiceCleanup {
     service_dir: PathBuf,
     token: String,
-    socket_dir: PathBuf,
+    /// The folder of the listener, which the transport of macOS and Linux creates for its socket; a named pipe of Windows
+    /// leaves none.
+    socket_dir: Option<PathBuf>,
     log: Events,
 }
 
@@ -79,7 +79,8 @@ impl Drop for ServiceCleanup {
                 .log
                 .record_error("service", format!("endpoint cleanup failed: {error}")),
         }
-        if let Err(error) = fs::remove_dir_all(&self.socket_dir)
+        if let Some(socket_dir) = &self.socket_dir
+            && let Err(error) = fs::remove_dir_all(socket_dir)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             self.log
@@ -92,7 +93,7 @@ struct Lock(File, Events);
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        if let Err(error) = nix::fcntl::flock(self.0.as_raw_fd(), nix::fcntl::FlockArg::Unlock) {
+        if let Err(error) = files::unlock(&self.0) {
             self.1
                 .record_error("service", format!("lock unlock failed: {error}"));
         }
@@ -101,25 +102,13 @@ impl Drop for Lock {
 
 fn service_lock(service_dir: &Path) -> Result<File, String> {
     fs::create_dir_all(service_dir).map_err(|e| format!("create service directory: {e}"))?;
-    fs::set_permissions(service_dir, fs::Permissions::from_mode(0o700))
+    files::make_private_directory(service_dir)
         .map_err(|e| format!("secure service directory: {e}"))?;
     let path = service_dir.join("service.lock");
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| format!("open service lock: {e}"))?;
-    match nix::fcntl::flock(
-        file.as_raw_fd(),
-        nix::fcntl::FlockArg::LockExclusiveNonblock,
-    ) {
-        Ok(_) => Ok(file),
-        Err(error) if error == Errno::EAGAIN || error == Errno::EWOULDBLOCK => {
-            Err("already-running".to_string())
-        }
+    let file = files::open_private_lock(&path).map_err(|e| format!("open service lock: {e}"))?;
+    match files::try_lock(&file) {
+        Ok(true) => Ok(file),
+        Ok(false) => Err("already-running".to_string()),
         Err(error) => Err(format!("lock service: {error}")),
     }
 }
@@ -127,12 +116,8 @@ fn service_lock(service_dir: &Path) -> Result<File, String> {
 fn write_endpoint(service_dir: &Path, endpoint: &Endpoint) -> Result<(), String> {
     let bytes = serde_json::to_vec(endpoint).map_err(|e| format!("encode endpoint: {e}"))?;
     let temporary = service_dir.join(format!("endpoint.json.{}.tmp", Uuid::new_v4()));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&temporary)
-        .map_err(|e| format!("create endpoint: {e}"))?;
+    let mut file =
+        files::create_private_file(&temporary).map_err(|e| format!("create endpoint: {e}"))?;
     file.write_all(&bytes)
         .map_err(|e| format!("write endpoint: {e}"))?;
     file.sync_all().map_err(|e| format!("sync endpoint: {e}"))?;
@@ -177,8 +162,9 @@ impl Drop for EndpointWatch {
 }
 
 /// Once the lock is held, the previous service has ended. Removes the socket directory of the
-/// previous service that ended without cleanup (forced exit or crash). Only the /tmp/spv-*
-/// directories that this service creates are removed; a failed removal is reported with its cause.
+/// previous service that ended without cleanup (forced exit or crash). Only the directories that
+/// the transport of the platform creates are removed (`/tmp/spv-*` on macOS and Linux; a named pipe
+/// of Windows leaves none); a failed removal is reported with its cause.
 pub fn remove_previous_socket(service_dir: &Path, log: &Events) {
     // try_exists reports a failed check as an error, which is not the absence of the endpoint.
     match service_dir.join("endpoint.json").try_exists() {
@@ -196,23 +182,13 @@ pub fn remove_previous_socket(service_dir: &Path, log: &Events) {
             return;
         }
     };
-    let socket = PathBuf::from(&endpoint.socket);
-    let owned = socket.parent().filter(|directory| {
-        directory.parent() == Some(Path::new("/tmp"))
-            && directory
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("spv-"))
-    });
-    let Some(directory) = owned else {
-        log.record_error(
-            "service",
-            format!(
-                "previous socket {} is not in a service socket directory",
-                endpoint.socket
-            ),
-        );
-        return;
+    let directory = match previous_folder(&endpoint.socket) {
+        Ok(Some(directory)) => directory,
+        Ok(None) => return,
+        Err(error) => {
+            log.record_error("service", error);
+            return;
+        }
     };
     if let Err(error) = fs::remove_dir_all(directory)
         && error.kind() != std::io::ErrorKind::NotFound
@@ -224,27 +200,18 @@ pub fn remove_previous_socket(service_dir: &Path, log: &Events) {
     }
 }
 
-fn socket_path() -> Result<(PathBuf, PathBuf), String> {
-    // Keeps the absolute socket path below the 104-byte Unix socket limit on macOS.
-    let directory = PathBuf::from("/tmp").join(format!("spv-{}", Uuid::new_v4()));
-    fs::create_dir(&directory).map_err(|e| format!("create socket directory: {e}"))?;
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("secure socket directory: {e}"))?;
-    Ok((directory.clone(), directory.join("service.sock")))
-}
-
-async fn authenticate(
-    stream: UnixStream,
+/// Reads the hello line of a new connection and answers it (core
+/// docs/spec/persistent-services.md#service-transport). The halves of the connection come back with the configuration
+/// directory of the client when the token and the protocol match.
+async fn authenticate<R, W>(
+    read_half: R,
+    mut write_half: W,
     expected_token: &str,
-) -> Result<
-    (
-        BufReader<tokio::net::unix::OwnedReadHalf>,
-        tokio::net::unix::OwnedWriteHalf,
-        String,
-    ),
-    String,
-> {
-    let (read_half, mut write_half) = stream.into_split();
+) -> Result<(BufReader<R>, W, String), String>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
     // timer bound client hello: a client that connects and sends no hello gives no event, so its connection ends after five seconds.
@@ -293,35 +260,6 @@ async fn authenticate(
     Ok((reader, write_half, hello.client))
 }
 
-/// The termination requests of the process: SIGTERM and SIGINT. `install` replaces the default
-/// action of both signals, which ends the process without its cleanup, so the process installs it
-/// before it creates anything that its exit must remove. A signal that arrives before the serve
-/// loop runs is held, and the loop ends with it on its first turn.
-pub struct Termination {
-    terminate: Signal,
-    interrupt: Signal,
-}
-
-impl Termination {
-    /// Installs the handlers of SIGTERM and SIGINT. It runs inside the runtime.
-    pub fn install() -> Result<Self, String> {
-        Ok(Self {
-            terminate: signal(SignalKind::terminate())
-                .map_err(|e| format!("terminate signal: {e}"))?,
-            interrupt: signal(SignalKind::interrupt())
-                .map_err(|e| format!("interrupt signal: {e}"))?,
-        })
-    }
-
-    /// Waits for the next termination request and returns the name of its signal.
-    pub async fn requested(&mut self) -> &'static str {
-        tokio::select! {
-            _ = self.terminate.recv() => "SIGTERM",
-            _ = self.interrupt.recv() => "SIGINT",
-        }
-    }
-}
-
 /// Runs the persistent service. The PTY service is shared by all accepted connections, so the
 /// session does not stop when a transport connection closes. `termination` holds the handlers that
 /// the process installed at its start; a request that arrived during the setup ends the loop on its
@@ -350,19 +288,18 @@ pub async fn serve_persistent(
         Err(error) => return Err(error),
     };
     remove_previous_socket(service_dir, &log);
-    let (socket_dir, socket) = socket_path()?;
-    let listener = UnixListener::bind(&socket).map_err(|e| format!("bind service socket: {e}"))?;
+    let listener = Listener::bind()?;
     let token = Uuid::new_v4().to_string();
     let _cleanup = ServiceCleanup {
         service_dir: service_dir.to_path_buf(),
         token: token.clone(),
-        socket_dir,
+        socket_dir: listener.folder(),
         log: log.clone(),
     };
     let endpoint = Endpoint {
         protocol: PROTOCOL,
         pid: std::process::id(),
-        socket: socket.to_string_lossy().into_owned(),
+        socket: listener.address().to_string(),
         token,
     };
     write_endpoint(service_dir, &endpoint)?;
@@ -423,7 +360,7 @@ pub async fn serve_persistent(
                 return Ok(());
             }
             accepted = listener.accept() => {
-                let (stream, _) = accepted.map_err(|e| format!("accept service client: {e}"))?;
+                let (read_half, write_half) = accepted?;
                 had_client = true;
                 let token = endpoint.token.clone();
                 let service = Arc::clone(&service);
@@ -431,7 +368,7 @@ pub async fn serve_persistent(
                 let registry = Arc::clone(&registry);
                 let log = log.clone();
                 clients.spawn(async move {
-            match authenticate(stream, &token).await {
+            match authenticate(read_half, write_half, &token).await {
             Err(error) => log.record_error("client authentication", error),
             Ok((reader, writer, client)) => {
                 log.emit(
@@ -544,10 +481,11 @@ pub fn canonical_config_dir(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     #[test]
     fn endpoint_is_atomic_and_private() {
+        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         fs::create_dir_all(directory.path()).unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -593,7 +531,7 @@ mod tests {
     async fn a_client_that_closed_its_connection_during_a_write_ends_its_session_without_an_error()
     {
         let events = crate::events::test_support::TestEvents::new();
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, (_, server)) = crate::platform::service_transport::pair().await;
         drop(client);
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         sender
@@ -601,7 +539,6 @@ mod tests {
             .await
             .unwrap();
         drop(sender);
-        let (_, server) = server.into_split();
         let ended = crate::protocol::run_output_loop(
             crate::protocol::SocketOutput(server),
             receiver,
@@ -645,8 +582,9 @@ mod tests {
 
     #[tokio::test]
     async fn hello_authenticates_before_protocol_frames() {
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let task = tokio::spawn(async move { authenticate(server, "token").await });
+        let (mut client, (read_half, write_half)) =
+            crate::platform::service_transport::pair().await;
+        let task = tokio::spawn(async move { authenticate(read_half, write_half, "token").await });
         client
             .write_all(
                 br#"{"operation":"hello","protocol":1,"token":"token","client":"config-a"}
@@ -671,8 +609,9 @@ mod tests {
 
     #[tokio::test]
     async fn hello_rejects_wrong_token() {
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let task = tokio::spawn(async move { authenticate(server, "token").await });
+        let (mut client, (read_half, write_half)) =
+            crate::platform::service_transport::pair().await;
+        let task = tokio::spawn(async move { authenticate(read_half, write_half, "token").await });
         client
             .write_all(
                 br#"{"operation":"hello","protocol":1,"token":"wrong","client":"config-a"}

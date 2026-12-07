@@ -1,8 +1,9 @@
 #ifndef SOKSAK_FRAME_H
 #define SOKSAK_FRAME_H
 
-// The native frame interface. platform/darwin/frame.m implements it with CoreText and IOSurface, and
-// platform/linux/frame.c with pango, cairo and a sealed memfd; vt-core/src/frame.rs calls it.
+// The native frame interface. platform/darwin/frame.m implements it with CoreText and IOSurface,
+// platform/linux/frame.c with pango, cairo and a sealed memfd, and platform/windows/frame.c, which creates no frame and no
+// font yet (docs/spec/vt-core.md#windows-platform); vt-core/src/frame.rs calls it.
 
 #include <stdint.h>
 #include <stddef.h>
@@ -132,6 +133,12 @@ void frame_nonce(Frame *frame, uint8_t *buf);
 // The descriptor of the sealed memfd that the frame draws into (core docs/spec/native-surfaces.md#image-frames-on-linux).
 // The frame owns it; a caller that sends it sends a duplicate.
 int frame_descriptor(Frame *frame);
+#endif
+
+#ifdef _WIN32
+// The handle of the section backed by the paging file that the frame draws into (core
+// docs/spec/native-surfaces.md#image-frames-on-windows). The frame owns it, and the host duplicates it from this process.
+void *frame_section(Frame *frame);
 #endif
 
 // Draws the screen into the frame. Returns 0 on success, -1 on failure, and -3 when a strip frame is asked for render

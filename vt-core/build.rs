@@ -8,10 +8,14 @@ fn main() {
     if env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some() {
         build.define("SOKSAK_DIAGNOSTICS", "1");
     }
-    build
-        .flag("-Wall")
-        .warnings_into_errors(true)
-        .include("src");
+    build.warnings_into_errors(true).include("src");
+    // The compiler of the msvc target is cl, which reads /W4 and not -Wall; its -Wall is /Wall, which warns on the
+    // headers of the Windows SDK.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build.flag("/W4");
+    } else {
+        build.flag("-Wall");
+    }
 
     if os == "macos" {
         println!("cargo:rerun-if-changed=src/platform/darwin/frame.m");
@@ -45,7 +49,10 @@ fn main() {
         build.file("src/platform/linux/frame.c").compile("frame");
         // frame.c calls ceil and the other functions of the math library.
         println!("cargo:rustc-link-lib=m");
+    } else if os == "windows" {
+        println!("cargo:rerun-if-changed=src/platform/windows/frame.c");
+        build.file("src/platform/windows/frame.c").compile("frame");
     } else {
-        panic!("vt-core draws frames on macos and linux, not on {os}");
+        panic!("vt-core draws frames on macos, linux and windows, not on {os}");
     }
 }

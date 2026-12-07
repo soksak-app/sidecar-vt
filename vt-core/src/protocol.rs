@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::io::{AsyncRead, AsyncWriteExt};
+use tokio::io::AsyncRead;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Duration, Instant};
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
@@ -362,7 +362,7 @@ async fn watch_requests(
 /// on Linux (core docs/spec/native-surfaces.md#image-frames-on-linux), and none with any other line.
 pub struct OutputLine {
     pub text: String,
-    pub descriptor: Option<std::os::fd::OwnedFd>,
+    pub descriptor: Option<crate::platform::Descriptor>,
 }
 
 impl From<String> for OutputLine {
@@ -383,38 +383,9 @@ pub trait OutputWriter: Send {
     ) -> impl std::future::Future<Output = std::io::Result<()>> + Send;
 }
 
-/// The output of a connection of the persistent service, a Unix domain socket. A line with a descriptor is sent with
-/// `sendmsg` and the descriptor as `SCM_RIGHTS` ancillary data with the first bytes of the line, so the host reads the
-/// descriptor with the bytes of its line (core docs/spec/native-surfaces.md#image-frames-on-linux); the descriptor is
-/// closed after the send.
-pub struct SocketOutput(pub tokio::net::unix::OwnedWriteHalf);
-
-impl OutputWriter for SocketOutput {
-    async fn write_line(&mut self, line: OutputLine) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let mut bytes = line.text.into_bytes();
-        bytes.push(b'\n');
-        let mut sent = 0;
-        if let Some(descriptor) = line.descriptor {
-            let stream: &tokio::net::UnixStream = self.0.as_ref();
-            sent = stream
-                .async_io(tokio::io::Interest::WRITABLE, || {
-                    let descriptors = [descriptor.as_raw_fd()];
-                    nix::sys::socket::sendmsg::<()>(
-                        stream.as_raw_fd(),
-                        &[std::io::IoSlice::new(&bytes)],
-                        &[nix::sys::socket::ControlMessage::ScmRights(&descriptors)],
-                        nix::sys::socket::MsgFlags::empty(),
-                        None,
-                    )
-                    .map_err(std::io::Error::from)
-                })
-                .await?;
-        }
-        self.0.write_all(&bytes[sent..]).await?;
-        self.0.flush().await
-    }
-}
+/// The output of a connection of the persistent service, which the transport of the platform writes: a Unix domain socket
+/// on macOS and Linux (`crate::platform::service_transport`).
+pub use crate::platform::service_transport::SocketOutput;
 
 #[derive(Clone)]
 struct Connection {

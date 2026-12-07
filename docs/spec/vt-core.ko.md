@@ -110,7 +110,7 @@ surface가 여는 세션은 그 surface를 위해 shell을 시작하며, 서비�
 
 ### Linux platform
 
-서비스는 Linux x86_64 에서 build, 실행, release 된다. Platform code 는 `vt-core/src/platform/linux/` 에 있고, 두 platform 이 공유하는 code(frame interface `vt-core/src/frame.h` 와 `frame.rs`, account, service)는 `platform/` 밖에 있다.
+서비스는 Linux x86_64 에서 build, 실행, release 된다. Platform code 는 `vt-core/src/platform/linux/` 에 있고, macOS 와 공유하는 호출은 `vt-core/src/platform/unix/` 에 있으며([Windows platform](#windows-platform)), 모든 platform 의 code(frame interface `vt-core/src/frame.h` 와 `frame.rs`, service)는 `platform/` 밖에 있다.
 
 - **Frames.** `platform/linux/frame.c` 는 pango, pangocairo, cairo, fontconfig 로 frame interface 를 구현하고, inline image 를 gdk-pixbuf 로 decode 한다. `vt-core/build.rs` 는 이들을 pkg-config 로 link 하고, 없는 library 의 이름으로 build 를 실패시킨다. Frame 은 `MFD_ALLOW_SEALING` 으로 만든 memfd 에 그리며, memfd 는 정확히 width × 4 × height byte 를 가지고, 행은 위에서부터 padding 없이 `CAIRO_FORMAT_ARGB32` 이며, 이는 little-endian 기계에서 premultiplied `bgra8` 이다. Memfd 는 만들어질 때, 첫 전송 전에 `F_SEAL_SHRINK` 와 `F_SEAL_GROW` 로 seal 된다([image frames on Linux](https://github.com/soksak-app/core/blob/main/docs/spec/native-surfaces.md#image-frames-on-linux)). System fixed-pitch font 는 fontconfig 가 family `monospace` 에 match 하는 font 이고, 이름이 주어진 family 는 fontconfig 가 그 family 이름의 font 를 match 할 때 설치된 것이다. Cell 너비는 `M` 의 advance 이고, cell 높이는 font 의 pango metrics 의 ascent, descent, leading 이다.
 - **Image transfer.** Image envelope 의 token 은 `{"kind":"memfd"}` 이다. 서비스 connection 의 출력(`protocol::SocketOutput`)은 envelope 의 행을 `sendmsg` 로 보내며, frame descriptor 의 duplicate 를 행의 첫 byte 와 함께 `SCM_RIGHTS` data 로 보내고, 전송 후 duplicate 를 닫는다. 다른 행은 descriptor 를 싣지 않는다. Unix stream socket 의 read 는 이전 전송의 byte 를 descriptor 와 함께 돌려줄 수 있고, descriptor 를 실은 전송의 byte 안에서 끝나므로, descriptor 는 그것을 전달한 read 의 마지막 byte 를 가진 행에 속한다. Test `the_image_envelope_carries_a_sealed_memfd_of_the_frame_on_its_own_line` 은 출력을 이렇게 읽고 token, 크기, seal 을 확인한다. Descriptor 를 싣지 못하는 출력은 descriptor 가 있는 행을 오류 `the output of this connection carries no descriptor; an image frame of Linux travels only on the persistent transport` 로 거부한다.
@@ -121,6 +121,15 @@ surface가 여는 세션은 그 surface를 위해 shell을 시작하며, 서비�
 - **File watch and clock.** 서비스의 endpoint file 과 event log 의 policy file 은 부모 folder 의 inotify 로 watch 되며, eventfd 가 watch thread 를 끝낸다. 기록의 monotonic 시간은 macOS 의 `CLOCK_UPTIME_RAW` 처럼 `CLOCK_MONOTONIC` 이다.
 - **Stall dump.** Process 는 thread 의 user stack 을 ptrace 로만 읽을 수 있고, 멈춘 process 의 어떤 thread 도 다른 thread 에 그것을 실행할 수 없으므로, stall dump 는 `/proc/self/task` 에서 각 thread 의 이름, 상태, wait channel, system call 을 쓴다.
 - **Process display identity.** Display identity 를 LaunchServices 에 등록하는 것은 macOS 동작이다. Core 는 Linux process 의 display identity 를 정의하지 않으며, 서비스는 Linux 에서 등록하지 않는다.
+
+### Windows platform
+
+서비스는 Windows x86_64(`x86_64-pc-windows-msvc`)용으로 build 된다. macOS 와 Linux 가 둘 다 Unix system 이라 공유하는 호출은 `vt-core/src/platform/unix/` 에 있다: user database 의 account, mode 0700 과 0600 의 private folder 와 file, 서비스 folder 의 `flock` lock, host 이름과 monotonic clock, PTY 호출(signal, `waitid`, non-blocking master), Unix domain socket 의 service transport. Windows 는 같은 module 을 같은 이름으로 `vt-core/src/platform/windows/` 에 구현한다. Crate `nix` 는 Unix 에서만 dependency 이고, Windows 의 호출은 core 의 host 가 쓰는 major version 인 crate `windows` 0.62 를 거친다. `vt-core/build.rs` 는 `platform/windows/frame.c` 를 `cl` 과 `/W4` 로 compile 한다. `cl` 의 `-Wall` 은 `/Wall` 이고, 이는 Windows SDK 의 header 에 경고하기 때문이다.
+
+- **Account.** Windows 는 user 의 account 에 shell 을 두지 않으므로 login shell 은 `ComSpec` 이 가리키는 절대 경로다(core case `platform.windows.login-shell.is-the-command-interpreter`). Home directory 는 macOS 와 Linux 처럼 `HOME` 이고, 없으면 `USERPROFILE` 이다. Windows 에서 PTY library 의 default program 은 `SHELL` 을 무시하므로, login shell 의 session 은 그 program 자체를 시작한다.
+- **Host name and clock.** Host 이름은 `GetComputerNameExW` 의 DNS host 이름이고, 기록의 monotonic 시간은 nanosecond 단위의 `QueryUnbiasedInterruptTimePrecise` × 100 이다(core `docs/spec/logging.md`).
+- **Close of a session.** Windows 에는 signal 이 없으므로 session 의 close 는 hangup 을 보내지 않고 기다리지도 않는다. Pseudoconsole 의 close 가 거기에 붙은 program 을 끝낸다. Pseudoconsole 의 close 는 그 출력을 다 읽을 때까지 기다리므로, master 는 session 의 lock 을 놓은 뒤에 닫힌다.
+- **Not implemented yet.** 다른 모든 동작은 `platform/windows/unsupported.rs` 에서 `<operation>: not implemented on windows` 로 답한다: frame 과 그 image token, private file 과 lock, file watch, locale, process table, process watch, PTY stream 과 그 pending input, session 의 process group, service pipe, stall dump. `platform/windows/frame.c` 는 frame 도 font 도 만들지 않으므로, Windows 의 서비스는 아직 시작하지 않는다(`the system fixed-pitch font is unavailable`).
 
 ### PTY 출력과 입력
 
