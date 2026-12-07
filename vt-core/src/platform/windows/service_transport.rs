@@ -240,14 +240,27 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Security::Authorization::{
-        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows::Win32::Security::{
+        ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+        GetSecurityDescriptorControl, PSID, SE_DACL_PROTECTED,
     };
-    use windows::Win32::Security::DACL_SECURITY_INFORMATION;
-    use windows::core::PWSTR;
+    use windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+    use windows::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 
-    /// The access list of the pipe instance as SDDL.
-    fn access_list(pipe: &NamedPipeServer) -> String {
+    /// The access list of a pipe instance as the test judges it: whether it is protected, and each entry as its type, its
+    /// access mask and whether its SID is the user of the process.
+    #[derive(Debug, PartialEq, Eq)]
+    struct AccessList {
+        protected: bool,
+        entries: Vec<(u32, u32, bool)>,
+    }
+
+    /// The access list of the pipe instance, read by its structure. Its SDDL text is not compared: the text names a
+    /// well-known SID by an abbreviation, such as `LA` for the built-in Administrator of a CI runner, and other SIDs in
+    /// full (S331).
+    fn access_list(pipe: &NamedPipeServer) -> AccessList {
+        let user = super::super::security::User::current().expect("the user of the test");
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: the handle is an open pipe instance; descriptor receives memory that LocalFree releases.
         let status = unsafe {
@@ -263,26 +276,43 @@ mod tests {
             )
         };
         assert_eq!(status, ERROR_SUCCESS, "read the security of the pipe");
-        let mut text = PWSTR::null();
-        // SAFETY: descriptor is the live descriptor read above; text receives a string that LocalFree releases.
+        let (mut control, mut revision) = (0u16, 0u32);
+        // SAFETY: descriptor is the live descriptor read above.
+        unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }
+            .expect("read the control of the descriptor");
+        let dacl = super::super::security::access_list(descriptor)
+            .expect("read the access list")
+            .expect("the descriptor has an access list");
+        assert!(!dacl.is_null(), "the access list is a NULL list");
+        // SAFETY: dacl points to a valid list inside descriptor.
+        let count = unsafe { (*dacl).AceCount };
+        let entries = (0..u32::from(count))
+            .map(|index| {
+                let mut entry = std::ptr::null_mut::<c_void>();
+                // SAFETY: index is below the entry count of the list, and the call stores a pointer into it.
+                unsafe { GetAce(dacl, index, &mut entry) }.expect("read an access entry");
+                let entry = entry.cast::<ACCESS_ALLOWED_ACE>();
+                // SAFETY: every entry starts with its header.
+                let kind = u32::from(unsafe { (*entry).Header.AceType });
+                if kind != ACCESS_ALLOWED_ACE_TYPE {
+                    return (kind, 0, false);
+                }
+                // SAFETY: an allowing entry holds its mask and its SID from SidStart on.
+                let mask = unsafe { (*entry).Mask };
+                let sid = PSID(unsafe { std::ptr::addr_of_mut!((*entry).SidStart) }.cast());
+                // EqualSid answers FALSE for two different SIDs, which the crate gives as an error.
+                // SAFETY: both SIDs are valid for the call.
+                (kind, mask, unsafe { EqualSid(sid, user.sid()) }.is_ok())
+            })
+            .collect();
+        // SAFETY: the descriptor was allocated by LocalAlloc and is released once, after the last read of dacl.
         unsafe {
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                descriptor,
-                SDDL_REVISION_1,
-                DACL_SECURITY_INFORMATION,
-                &mut text,
-                None,
-            )
-        }
-        .expect("convert the security of the pipe");
-        // SAFETY: the function wrote a NUL-terminated string.
-        let sddl = unsafe { text.to_string() }.expect("the SDDL is UTF-16");
-        // SAFETY: both were allocated by LocalAlloc and are released once.
-        unsafe {
-            LocalFree(Some(HLOCAL(text.0.cast())));
             LocalFree(Some(HLOCAL(descriptor.0)));
         }
-        sddl
+        AccessList {
+            protected: control & SE_DACL_PROTECTED.0 != 0,
+            entries,
+        }
     }
 
     // The pipe of the service is named for its executable and process, only its user may open it, and a second service
@@ -297,16 +327,15 @@ mod tests {
             format!(r"\\.\pipe\soksak-service-{name}-{}", std::process::id())
         );
         assert_eq!(listener.folder(), None);
-        // The system maps the generic right GA of the descriptor to the rights of a file, FA, when it assigns the
-        // descriptor to the new pipe; P is the protection flag, so the list holds no inherited entry.
+        // The system maps the generic right GA of the descriptor to the rights of a file, FA (FILE_ALL_ACCESS), when it
+        // assigns the descriptor to the new pipe; P is the protection flag, so the list holds no inherited entry. The list
+        // is one entry that allows the user of the process.
         assert_eq!(
             access_list(&*listener.instance.lock().await),
-            format!(
-                "D:P(A;;FA;;;{})",
-                super::super::security::User::current()
-                    .and_then(|user| user.text())
-                    .expect("the user of the test")
-            )
+            AccessList {
+                protected: true,
+                entries: vec![(ACCESS_ALLOWED_ACE_TYPE, FILE_ALL_ACCESS.0, true)],
+            }
         );
         let second = Listener::bind();
         assert!(
