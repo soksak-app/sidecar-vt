@@ -28,15 +28,10 @@
     }
   },
   "tests/make-targets.test.mjs": {
-    "inline-program": {
-      "count": 1,
-      "item": "S170",
-      "reason": "Held: a cargo replacement written as a shell program that answers with a fixed version line, placed on PATH so that make resolves cargo from CARGO_HOME. The real cargo cannot be placed at a CARGO_HOME without installing a toolchain in the test folder. Resumes when the target resolves cargo from a real CARGO_HOME fixture that holds the real rustup-installed cargo."
-    },
     "path-tool": {
-      "count": 2,
+      "count": 3,
       "item": "S170",
-      "reason": "Held: the same cargo replacement on PATH as the inline-program entry of this file; the PATH value that the test builds selects it. Resumes with the same condition as that entry."
+      "reason": "Held: a cargo replacement that nodeProgram of tests/platform.mjs writes into the bin folder of a test CARGO_HOME, and the PATH values that the tests build select the cargo of CARGO_HOME or none: the PATH without the folder of the real cargo, the PATH of the shell of make alone, and the same PATH for the check that cargo was found. The real cargo cannot be placed at a CARGO_HOME without installing a toolchain in the test folder. Resumes when the target resolves cargo from a real CARGO_HOME fixture that holds the real rustup-installed cargo."
     }
   },
   "tests/native_dependency_install.test.mjs": {
@@ -46,18 +41,11 @@
       "reason": "Data, not a program: copies of package.json and the lockfile and workspace declarations of the repository, written as the input of a consumer install. The detector matches the file-name literal of each write."
     }
   },
-  "tests/nextest-run.test.mjs": {
-    "inline-program": {
-      "count": 3,
-      "item": "S170",
-      "reason": "Held: a cargo replacement written as a shell program that prints one fixed line to stderr and exits 0, so that the runner's line handling is judged on a fixed reply. Resumes when the line comes from the real cargo-nextest output of a fixture crate. The tests of S316 and S318 write a cargo replacement that prints 20000 lines of 60 bytes on each stream and exits with a fixed status, because a real Cargo run cannot be made to print an output of a chosen size and status. Resumes with the same condition."
-    }
-  },
-  "tests/vt-recovery.test.mjs": {
+  "tests/platform.mjs": {
     "inline-program": {
       "count": 1,
       "item": "S170",
-      "reason": "Held: a Node service program written inline that publishes its endpoint after a 6 second timer, to make the verifier wait for a slow ready line. The real service publishes its endpoint at a time it chooses, so no real input gives this delay on demand. Resumes when the slow path is produced by the real service at a declared fault point."
+      "reason": "Held: nodeProgram writes the cargo replacements of tests/nextest-run.test.mjs and tests/make-targets.test.mjs as a node program, a script with a #! line on macOS and Linux and a copy of node with an imported module on Windows, which starts no script by its name (S329-5). nextest-run: Held: a cargo replacement written as a shell program that prints one fixed line to stderr and exits 0, so that the runner's line handling is judged on a fixed reply. Resumes when the line comes from the real cargo-nextest output of a fixture crate. The tests of S316 and S318 write a cargo replacement that prints 20000 lines of 60 bytes on each stream and exits with a fixed status, because a real Cargo run cannot be made to print an output of a chosen size and status. Resumes with the same condition. make-targets: Held: a cargo replacement written as a shell program that answers with a fixed version line, placed on PATH so that make resolves cargo from CARGO_HOME. The real cargo cannot be placed at a CARGO_HOME without installing a toolchain in the test folder. Resumes when the target resolves cargo from a real CARGO_HOME fixture that holds the real rustup-installed cargo."
     }
   },
   "vt-alacritty/tests/owned_sessions_test.rs": {

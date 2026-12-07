@@ -4,14 +4,16 @@ import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { executableFile, root } from "./platform.mjs";
 
-const root = new URL("../", import.meta.url).pathname;
-const binary = join(root, "vt-alacritty/build/sok-vt-alacritty");
+const binary = executableFile(join(root, "vt-alacritty/build/sok-vt-alacritty"));
 const verifier = join(root, "scripts/verify-vt-recovery.mjs");
 
-function runVerifier(service = binary) {
+// The service is a program with its leading arguments.
+function runVerifier(...service) {
+  if (service.length === 0) service = [binary];
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [verifier, service], {
+    const child = spawn(process.execPath, [verifier, ...service], {
       cwd: root,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -51,11 +53,11 @@ test("VT recovery reports a service spawn error without waiting for the ready gu
 test("VT recovery waits for a ready line that the service writes after several seconds", { timeout: 90000 }, async (t) => {
   const fixture = await mkdtemp(join(tmpdir(), "vt-recovery-slow-"));
   t.after(() => rm(fixture, { recursive: true, force: true }));
-  const service = join(fixture, "slow-service");
+  const service = join(fixture, "slow-service.cjs");
   // Scripted service that publishes the endpoint after 6 seconds. It has no socket, so the check
-  // must fail at the connection step.
-  await writeFile(service, `#!${process.execPath}
-const { writeFileSync } = require("node:fs");
+  // must fail at the connection step. It runs as node with its script on every platform, so its
+  // arguments start at the same index as those of the sidecar.
+  await writeFile(service, `const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const directory = process.argv[3];
 setTimeout(() => {
@@ -65,8 +67,8 @@ setTimeout(() => {
 }, 6000);
 process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 1000);
-`, { mode: 0o755 });
-  const result = await runVerifier(service);
+`);
+  const result = await runVerifier(process.execPath, service);
   assert.notEqual(result.code, 0, "a service without a socket passed the check");
   assert.doesNotMatch(result.stderr, /endpoint file .* timed out/, "the check stopped waiting before the service was ready");
   assert.match(result.stdout, /PASS service_endpoint_ms=(\d+)/);

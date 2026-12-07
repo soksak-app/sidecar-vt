@@ -18,3 +18,5 @@ The checklist is [docs/features.md](docs/features.md).
 ## Release
 
 A push to `main` and a pull request run the checks of `.github/workflows/ci.yml`, and a push releases nothing. A person starts a release after verifying it locally with `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`; the run runs the same checks, and the release gate of the kit releases the version that `vt-alacritty/package.json` declares only when the remote has no tag of it.
+
+The checks and the release build run on a runner of each release platform: `macos-15` for darwin-arm64, `ubuntu-24.04` for linux-x64 and `windows-latest` for windows-x64. On Windows each step runs in the bash of Git for Windows with GNU make, and the release file holds each executable as `<path>.exe`, because `sidecar.json` names the executables without the extension of Windows (core `docs/spec/sidecars.md#executable-file`).

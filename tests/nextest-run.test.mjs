@@ -3,11 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEvent } from "../scripts/nextest-run.mjs";
+import { lines as unixLines, nodeProgram, withPathFirst } from "./platform.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const runner = path.join(root, "scripts", "nextest-run.mjs");
@@ -73,7 +74,7 @@ test("the runner prints the running line of a test before its pass line (S76-1)"
     const kept = keepOutput(result, "running-line");
     assert.fail(`runner exited with ${result.status}, signal ${result.signal}, after ${result.elapsed_ms} ms, ${result.stdout.length} bytes of output and ${result.stderr.length} of errors, kept in ${kept}: ${result.stderr.slice(-4000)}`);
   }
-  const lines = result.stdout.split("\n");
+  const lines = unixLines(result.stdout).split("\n");
   const running = lines.findIndex((line) => line === "RUNNING soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request");
   const passed = lines.findIndex((line) => /^PASS \[ *[0-9.]+s\] soksak-sidecar-vt-core::serve_events request_operation_names_the_kind_of_request$/.test(line));
   assert.notEqual(running, -1, "no running line for the test");
@@ -90,10 +91,8 @@ for (const [line, status] of [
   test(`the runner ends with status ${status} when Cargo prints ${JSON.stringify(line)} (S163)`, { timeout: 15000 }, async (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "nextest-run-link-"));
     t.after(() => rmSync(folder, { recursive: true, force: true }));
-    const cargo = path.join(folder, "cargo");
-    writeFileSync(cargo, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(line)} >&2\nexit 0\n`);
-    chmodSync(cargo, 0o755);
-    const result = await runRunner(t, ["--workspace"], { ...process.env, PATH: `${folder}:${process.env.PATH}` });
+    const cargo = nodeProgram(folder, "cargo", `await write(process.stderr, ${JSON.stringify(`${line}\n`)});\nprocess.exit(0);`);
+    const result = await runRunner(t, ["--workspace"], withPathFirst({ ...process.env, ...cargo.env }, [folder]));
     assert.equal(result.status, status, `signal ${result.signal}: ${result.stdout}\n${result.stderr}`);
     assert.ok(result.stderr.includes(line), result.stderr);
   });
@@ -104,17 +103,14 @@ for (const [line, status] of [
 test("the runner passes an output of any size and ends with the status of Cargo (S316)", { timeout: 30000 }, async (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "nextest-run-size-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const cargo = path.join(folder, "cargo");
   // 40000 lines of 60 characters on each stream: 2.4 MB each, more than any fixed buffer of a reader of the runner.
-  writeFileSync(cargo, [
-    "#!/bin/sh",
-    `awk 'BEGIN { for (i = 1; i <= 40000; i++) { printf "%059d\\n", i; printf "%059d\\n", i > "/dev/stderr" } }'`,
-    "printf 'last line\\n' >&2",
-    "exit 0",
-    "",
+  const cargo = nodeProgram(folder, "cargo", [
+    "let text = \"\";",
+    "for (let i = 1; i <= 40000; i++) text += `${String(i).padStart(59, \"0\")}\\n`;",
+    "await Promise.all([write(process.stdout, text), write(process.stderr, `${text}last line\\n`)]);",
+    "process.exit(0);",
   ].join("\n"));
-  chmodSync(cargo, 0o755);
-  const result = await runRunner(t, ["--workspace"], { ...process.env, PATH: `${folder}:${process.env.PATH}` });
+  const result = await runRunner(t, ["--workspace"], withPathFirst({ ...process.env, ...cargo.env }, [folder]));
   assert.equal(result.status, 0, `runner exited with ${result.status}, signal ${result.signal}`);
   assert.equal(result.stdout.split("\n").filter(Boolean).length, 40000);
   assert.ok(result.stderr.endsWith("last line\n"), result.stderr.slice(-200));
@@ -125,15 +121,17 @@ test("the runner passes an output of any size and ends with the status of Cargo 
 test("a failed run of the runner leaves its whole output in the test runs folder (S318)", { timeout: 30000 }, async (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "nextest-run-kept-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const cargo = path.join(folder, "cargo");
-  writeFileSync(cargo, [
-    "#!/bin/sh",
-    `awk 'BEGIN { for (i = 1; i <= 20000; i++) { printf "out %055d\\n", i; printf "err %055d\\n", i > "/dev/stderr" } }'`,
-    "exit 3",
-    "",
+  const cargo = nodeProgram(folder, "cargo", [
+    "let out = \"\";",
+    "let err = \"\";",
+    "for (let i = 1; i <= 20000; i++) {",
+    "  out += `out ${String(i).padStart(55, \"0\")}\\n`;",
+    "  err += `err ${String(i).padStart(55, \"0\")}\\n`;",
+    "}",
+    "await Promise.all([write(process.stdout, out), write(process.stderr, err)]);",
+    "process.exit(3);",
   ].join("\n"));
-  chmodSync(cargo, 0o755);
-  const result = await runRunner(t, ["--workspace"], { ...process.env, PATH: `${folder}:${process.env.PATH}` });
+  const result = await runRunner(t, ["--workspace"], withPathFirst({ ...process.env, ...cargo.env }, [folder]));
   assert.equal(result.status, 3);
   const kept = keepOutput(result, "kept-output-test");
   t.after(() => rmSync(kept, { recursive: true, force: true }));

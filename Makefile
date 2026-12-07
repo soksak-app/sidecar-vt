@@ -4,12 +4,25 @@
 
 # rustup installs cargo in $(CARGO_HOME)/bin, and in ~/.cargo/bin when CARGO_HOME is unset; a GitHub runner sets CARGO_HOME
 # elsewhere (S165). rustup adds that folder to the shell profile, which the shell of make does not read (S164).
-CARGO_HOME ?= $(HOME)/.cargo
-export PATH := $(CARGO_HOME)/bin:$(PATH)
 # GNU Make 3.81 runs a recipe line without shell characters itself and looks its program up in its own PATH, not in the
 # exported one, and $(shell) does not receive the exported PATH either; so cargo is resolved once with that PATH and every
 # recipe runs $(CARGO). check-cargo stops a target that runs cargo when none was found (S164).
+ifeq ($(OS),Windows_NT)
+# On Windows rustup reads the home folder from USERPROFILE, and PATH separates its folders with `;`. make runs the recipes
+# with the sh of Git for Windows, which reads PATH in its own form, and runs a recipe line without shell characters through
+# CreateProcess, which needs a Windows path; so the sh resolves cargo and cygpath writes its Windows path (S329-5).
+CARGO_HOME ?= $(USERPROFILE)/.cargo
+export PATH := $(CARGO_HOME)/bin;$(PATH)
+CARGO := $(shell p="$$(command -v cargo)" && cygpath -m "$$p")
+# Cargo names an executable <name>.exe for a Windows target, and the declared path of the sidecar has no extension (core
+# docs/spec/sidecars.md#executable-file).
+EXE = .exe
+else
+CARGO_HOME ?= $(HOME)/.cargo
+export PATH := $(CARGO_HOME)/bin:$(PATH)
 CARGO := $(shell PATH="$(PATH)" command -v cargo)
+EXE =
+endif
 
 # The oldest macOS that the sidecar runs on, the value of core (core Makefile MACOS_MINIMUM). Every command that runs Cargo,
 # and the node tests that start Cargo, give it as MACOSX_DEPLOYMENT_TARGET, which cc reads for the Objective-C objects and
@@ -78,8 +91,8 @@ test: build
 build:
 	$(PROCESS_IDENTITY_ENV) MACOSX_DEPLOYMENT_TARGET=$(MACOS_MINIMUM) $(CHECK_LINK) $(CARGO) build $(CARGO_PROFILE) $(CARGO_FEATURE_ARGS) -p soksak-sidecar-vt-alacritty
 	mkdir -p vt-alacritty/build
-	cp $(CARGO_TARGET_DIR)/$(PROFILE)/sok-vt-alacritty vt-alacritty/build/sok-vt-alacritty
-	cp $(CARGO_TARGET_DIR)/$(PROFILE)/sok-vt-replay vt-alacritty/build/sok-vt-replay
+	cp $(CARGO_TARGET_DIR)/$(PROFILE)/sok-vt-alacritty$(EXE) vt-alacritty/build/sok-vt-alacritty$(EXE)
+	cp $(CARGO_TARGET_DIR)/$(PROFILE)/sok-vt-replay$(EXE) vt-alacritty/build/sok-vt-replay$(EXE)
 
 release: build
 	@test -n "$(OUT)" || { echo "make release OUT=<folder>" >&2; exit 2; }

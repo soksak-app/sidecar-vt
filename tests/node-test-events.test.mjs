@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lines } from "./platform.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reporter = path.join(root, "scripts", "node-test-events.mjs");
@@ -86,7 +87,8 @@ test("make test writes the events of its node tests into a file of the test runs
   delete env.CARGO_TARGET_DIR;
   const result = spawnSync("make", ["-n", "--no-print-directory", "test"], { cwd: root, encoding: "utf8", timeout: 25000, env });
   assert.equal(result.status, 0, result.stderr);
-  const line = result.stdout.split("\n").find((command) => /node --test\b.* tests\/$/.test(command));
+  // make for Windows ends its lines with \r\n.
+  const line = lines(result.stdout).split("\n").find((command) => /node --test\b.* tests\/$/.test(command));
   assert.ok(line, `make test runs no node test of tests/: ${result.stdout}`);
   assert.match(line, /--test-reporter=spec --test-reporter-destination=stdout/);
   assert.match(line, /--test-reporter=\.\/scripts\/node-test-events\.mjs --test-reporter-destination=target\/test-runs\/node-events-\S+\.jsonl/);

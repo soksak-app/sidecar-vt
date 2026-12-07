@@ -6,8 +6,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { root, sokCheck } from "./platform.mjs";
 
-const root = new URL("../", import.meta.url).pathname;
 const catalog = JSON.parse(readFileSync(join(root, "vt-alacritty/events.json"), "utf8"));
 
 const LEVELS = ["error", "warn", "info", "debug", "trace"];
@@ -50,11 +50,12 @@ test("the catalog declares the layer sidecar and events of the form sidecar.vt.<
   }
 });
 
-const command = join(root, "node_modules/.bin/sok-check");
+// node runs the program of sok-check, so the check starts on Windows too, where the shell script of node_modules/.bin does not.
+const [command, ...commandArgs] = sokCheck();
 
 test("the event source check finds every emit site of the emitters declared and the catalog complete", () => {
   const args = ["events", "--config", "event-sources.json", "--catalog", "vt-alacritty/events.json", "."];
-  const run = spawnSync(command, args, { cwd: root, encoding: "utf8" });
+  const run = spawnSync(command, [...commandArgs, ...args], { cwd: root, encoding: "utf8" });
   assert.equal(run.error, undefined, `${command}: ${run.error}`);
   assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
 });

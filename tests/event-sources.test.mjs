@@ -7,13 +7,14 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { root, sokCheck } from "./platform.mjs";
 
-const root = new URL("../", import.meta.url).pathname;
-const command = join(root, "node_modules/.bin/sok-check");
+// node runs the program of sok-check, so the check starts on Windows too, where the shell script of node_modules/.bin does not.
+const [command, ...commandArgs] = sokCheck();
 
 /** Runs the event source check in `directory` with the declaration event-sources.json there and returns the exit status and the output. */
 function eventSources(directory) {
-  const run = spawnSync(command, ["events", "--config", "event-sources.json", "."], { cwd: directory, encoding: "utf8" });
+  const run = spawnSync(command, [...commandArgs, "events", "--config", "event-sources.json", "."], { cwd: directory, encoding: "utf8" });
   assert.equal(run.error, undefined, `${command}: ${run.error}`);
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }

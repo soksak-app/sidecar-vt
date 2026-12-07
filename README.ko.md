@@ -18,3 +18,5 @@ Checklist는 [docs/features.md](docs/features.md)다.
 ## Release
 
 `main` push와 pull request는 `.github/workflows/ci.yml`의 검사를 실행하고, push는 아무것도 release하지 않는다. 사람이 로컬에서 확인한 뒤 `gh workflow run release.yml -R soksak-app/sidecar-vt --ref main`으로 release를 시작한다. 그 run은 같은 검사를 실행하고, kit의 release gate는 원격에 tag가 없을 때만 `vt-alacritty/package.json`이 선언한 version을 release한다.
+
+검사와 release build는 각 release platform의 runner에서 돈다: darwin-arm64는 `macos-15`, linux-x64는 `ubuntu-24.04`, windows-x64는 `windows-latest`. Windows에서는 각 step이 Git for Windows의 bash와 GNU make로 돌고, `sidecar.json`이 Windows의 확장자 없이 executable을 이름 짓기 때문에(core `docs/spec/sidecars.md#executable-file`) release 파일은 각 executable을 `<path>.exe`로 담는다.

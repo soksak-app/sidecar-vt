@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { lines } from "./platform.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const release = read(".github/workflows/release.yml");
@@ -39,7 +40,7 @@ test("make release writes the npm pack file of vt-alacritty named with the platf
   // told not to.
   const result = spawnSync("make", ["--no-print-directory", "-n", "release", "OUT=/releases"], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 25000 });
   assert.equal(result.status, 0, result.stderr);
-  const pack = result.stdout.trim().split("\n").at(-1);
+  const pack = lines(result.stdout).trim().split("\n").at(-1);
   assert.match(pack, /npm pack --silent --pack-destination \/releases/, `make release runs ${JSON.stringify(pack)}`);
   assert.match(pack, /-(?:darwin|linux|windows)-(?:arm64|x64)\.tgz"$/, `make release names the release with the platform: ${pack}`);
   assert.doesNotMatch(read("Makefile"), /\bSOK\b|sidecar release/, "the Makefile must not name a sok");
@@ -48,11 +49,29 @@ test("make release writes the npm pack file of vt-alacritty named with the platf
 test("the checks and the release run on the runner of each release platform", { timeout: 1000 }, () => {
   const ci = read(".github/workflows/ci.yml");
   for (const [file, text] of [["ci.yml", ci], ["release.yml", release]]) {
-    assert.match(text, /^ {8}os: \[macos-15, ubuntu-24\.04\]$/m, `${file} must run on darwin-arm64 and linux-x64 runners`);
+    assert.match(text, /^ {8}os: \[macos-15, ubuntu-24\.04, windows-latest\]$/m, `${file} must run on darwin-arm64, linux-x64 and windows-x64 runners`);
+    // The Makefile and the steps are sh: each step of each runner runs in bash, which Git for Windows brings, and the Windows
+    // runner installs GNU make. A checkout of Windows writes the line ends of Windows, which the checks and the tests read as
+    // other text, so the checkout keeps the line ends of the repository (S329-5).
+    assert.match(text, /^ {4}defaults:\n {6}run:\n {8}shell: bash$/m, `${file} must run each step in bash`);
+    assert.match(text, /if: runner\.os == 'Windows'\n {8}run: git config --global core\.autocrlf false\n {6}- uses: actions\/checkout@v4/,
+      `${file} must check out the line ends of the repository on Windows`);
+    assert.match(text, /if: runner\.os == 'Windows'\n {8}run: choco install make --no-progress -y/, `${file} must install GNU make on Windows`);
     assert.match(text, /if: runner\.os == 'Linux'\n {8}run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libpango1\.0-dev libgdk-pixbuf-2\.0-dev libfontconfig-dev/,
       `${file} must install the libraries of the Linux frame renderer`);
   }
   assert.match(release, /files: dist\/\*\n {10}fail_on_unmatched_files: true/, "the release must publish the file of each platform under one tag");
+});
+
+// Each executable path of sidecar.json names the program without the extension of Windows, and the release of windows-x64
+// holds the file with .exe (core docs/spec/sidecars.md#executable-file), so the files of the package list both (S329-5).
+test("the package packs the file of each declared executable on every platform", { timeout: 1000 }, () => {
+  const manifest = JSON.parse(read("vt-alacritty/sidecar.json"));
+  const files = JSON.parse(read("vt-alacritty/package.json")).files;
+  for (const executable of [manifest.executable, manifest.replay.executable]) {
+    assert.doesNotMatch(executable, /\.exe$/i, `sidecar.json names ${executable} with the extension .exe, which Windows adds`);
+    for (const file of [executable, `${executable}.exe`]) assert.ok(files.includes(file), `package.json files ${JSON.stringify(files)} lack ${file}`);
+  }
 });
 
 test("no workflow checks out another repository", { timeout: 1000 }, () => {

@@ -8,6 +8,10 @@ import { performance } from "node:perf_hooks";
 
 const STEP_TIMEOUT_MS = 5000;
 
+// The shell of each session: the command interpreter of ComSpec on Windows (core contract case
+// platform.windows.login-shell.is-the-command-interpreter) and /bin/sh elsewhere (S329-5).
+const SHELL = process.platform === "win32" ? process.env.ComSpec : "/bin/sh";
+
 const fail = (message) => {
   throw new Error(message);
 };
@@ -214,7 +218,7 @@ const worker = async () => {
   const project = "/recovery/project";
   const client = await lineClient(endpoint, serviceDirectory, { root: project });
   const openSession = async (name, label) => {
-    sendSurface(client, name, project, { operation: "open", image: "terminal", shell: "/bin/sh" });
+    sendSurface(client, name, project, { operation: "open", image: "terminal", shell: SHELL });
     sendSurface(client, name, project, { image: { configure: {
       name: "terminal", generation: 1, raster: 1, width: 640, height: 384, scale: 1,
     } } });
@@ -229,7 +233,9 @@ const worker = async () => {
       console.log(`WORKER_ORPHAN_SESSION_ID=${orphanSession}`);
       sendSurface(client, surface, project, {
         operation: "input",
-        actions: [{ type: "insert", text: "echo RECOVERY\n", replacementRange: null, attributed: false }],
+        // A terminal sends a carriage return for Enter; the Unix terminal driver reads it as a line feed, and cmd reads it as
+        // the end of its line.
+        actions: [{ type: "insert", text: "echo RECOVERY\r", replacementRange: null, attributed: false }],
         preedit: { text: "", markedRange: null, selectedRange: null, replacementRange: null, attributed: false },
       });
       await waitForScreenText(client, surface, project, "RECOVERY", "worker initial output");
@@ -249,7 +255,7 @@ const worker = async () => {
     console.log(`WORKER_ORPHAN_CLOSED_SESSION_ID=${expectedOrphan}`);
     sendSurface(client, orphan, project, { operation: "close" });
 
-    sendSurface(client, surface, project, { operation: "open", image: "terminal", shell: "/bin/sh" });
+    sendSurface(client, surface, project, { operation: "open", image: "terminal", shell: SHELL });
     sendSurface(client, surface, project, { operation: "screen.read" });
     const reconnected = await waitFor(client, (value) => value.surface === surface && value.body?.event === "session", "worker session reattach");
     if (reconnected.body.sessionId !== expectedSession) {
@@ -293,16 +299,18 @@ const runWorker = async (endpointPath, serviceDirectory, mode, sessionId = "-", 
 };
 
 const main = async () => {
-  const binary = process.argv[2];
-  if (!binary || process.argv.length !== 3) {
-    fail("usage: node scripts/verify-vt-recovery.mjs <sidecar-binary>");
+  // The service is a program with its leading arguments, such as node and the script of a test service.
+  const [binary, ...leading] = process.argv.slice(2);
+  if (!binary) {
+    fail("usage: node scripts/verify-vt-recovery.mjs <sidecar-binary> [<argument>...]");
   }
+  if (!SHELL) fail("ComSpec is not set");
 
   const started = performance.now();
   const root = await mkdtemp(join(tmpdir(), "soksak-vt-recovery-"));
   const serviceDirectory = join(root, "services", "vt-alacritty");
   await mkdir(serviceDirectory, { recursive: true, mode: 0o700 });
-  const service = spawn(binary, ["--service-dir", serviceDirectory, "--log-dir", join(root, "logs")], {
+  const service = spawn(binary, [...leading, "--service-dir", serviceDirectory, "--log-dir", join(root, "logs")], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serviceStderr = "";
