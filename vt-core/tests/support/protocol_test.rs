@@ -829,8 +829,17 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
             "round {round}: the request after retain was not handled within 2 s ({:?})",
             started.elapsed()
         );
+        // The client ends the connection as a host does, by closing it: the halves of `tokio::io::split` share one
+        // stream, which closes when both are dropped, and a named pipe of Windows has no end of writing alone, so a
+        // dropped writer alone left the service waiting for input until the end of the round (S332-4).
         drop(client_write);
-        let _ = tokio::time::timeout(Duration::from_secs(5), serving).await;
+        drop(replies);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), serving)
+                .await
+                .is_ok(),
+            "round {round}: the service did not end within 5 s of the end of its connection"
+        );
     }
 }
 
@@ -927,8 +936,17 @@ async fn close_owner_closes_open_pty_surfaces_without_error() {
             0,
             "round {round}: a PTY session remains"
         );
+        // The client ends the connection as a host does, by closing it: the halves of `tokio::io::split` share one
+        // stream, which closes when both are dropped, and a named pipe of Windows has no end of writing alone, so a
+        // dropped writer alone left the service waiting for input until the end of the round (S332-4).
         drop(client_write);
-        let _ = tokio::time::timeout(Duration::from_secs(5), serving).await;
+        drop(replies);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), serving)
+                .await
+                .is_ok(),
+            "round {round}: the service did not end within 5 s of the end of its connection"
+        );
     }
 }
 
