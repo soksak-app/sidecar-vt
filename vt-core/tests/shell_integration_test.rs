@@ -40,6 +40,8 @@ fn sessions_that_start_together_each_install_the_shell_integration() {
 // on Unix (S331); the access of the installed files has a form of each platform.
 
 #[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
