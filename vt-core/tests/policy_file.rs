@@ -237,7 +237,11 @@ fn a_refused_file_is_an_error_record_and_the_policy_in_force_stays() {
         text.ends_with("log-policy.json: schema 2 is not 1"),
         "{text}"
     );
-    assert!(text.starts_with('/'), "{text}");
+    // The error names the file by its absolute path: `/` begins it on Unix, a drive on Windows (S331).
+    let file = text
+        .strip_suffix(": schema 2 is not 1")
+        .expect("the error ends with its reason");
+    assert!(Path::new(file).is_absolute(), "{text}");
     assert!(!emit_read(&log), "the earlier policy stays in force");
     assert_eq!(of(&lines(&log), "log.policy").len(), 1);
 }

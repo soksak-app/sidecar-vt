@@ -946,11 +946,14 @@ async fn serve_open(open: &str) -> (String, Calls) {
 
 #[tokio::test]
 async fn an_open_passes_its_directory_to_the_session() {
-    let (_, calls) = serve_open(
-        r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","image":"view","shell":"login","directory":"/tmp"}}"#,
-    )
-    .await;
-    assert_eq!(calls.directories, vec![Some("/tmp".to_string())]);
+    // An absolute path of the platform: `/tmp` on Unix, the temporary folder with its drive on Windows.
+    let directory = std::env::temp_dir()
+        .to_str()
+        .expect("the temporary folder is UTF-8")
+        .to_string();
+    let open = serde_json::json!({"surface": "s1", "root": "/tmp", "body": {"operation": "open", "image": "view", "shell": "login", "directory": directory}});
+    let (_, calls) = serve_open(&open.to_string()).await;
+    assert_eq!(calls.directories, vec![Some(directory)]);
     let (_, calls) = serve_open(
         r#"{"surface":"s1","root":"/tmp","body":{"operation":"open","image":"view","shell":"login"}}"#,
     )
