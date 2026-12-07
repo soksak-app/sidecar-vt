@@ -13,13 +13,11 @@ use super::security::{
     User, access_list, attributes_of, free_local, io_error, sid_text, wide, with_descriptor,
 };
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, GENERIC_READ, GENERIC_WRITE, HANDLE};
-use windows::Win32::Security::Authorization::{
-    GetSecurityInfo, SE_FILE_OBJECT, SetNamedSecurityInfoW,
-};
+use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetSecurityDescriptorOwner,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    SetKernelObjectSecurity,
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
@@ -28,7 +26,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FILE_WRITE_DATA, FileRenameInfoEx, GetFileInformationByHandle,
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, OPEN_ALWAYS, OPEN_EXISTING,
-    READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx,
+    READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx, WRITE_DAC,
 };
 use windows::Win32::System::IO::OVERLAPPED;
 use windows::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
@@ -106,31 +104,38 @@ pub fn create_private_directory(path: &Path) -> Result<()> {
     with_private_attributes(true, |attributes| create_directory(path, attributes))?
 }
 
-/// Replaces the access list of the existing folder at `path` with the private access list, as chmod 0700 replaces its
-/// mode. Windows passes the inheritable entry to the files and folders in it that inherit their access.
+/// Replaces the access list of the existing folder at `path` with the private access list, as chmod 0700 replaces the mode
+/// of the folder alone. The files and folders created in it afterwards inherit the private entry.
+///
+/// The list is written to the folder through a handle of this module, which shares read, write and delete, with
+/// SetKernelObjectSecurity, which sets the descriptor of that one object (S331). SetNamedSecurityInfoW and SetSecurityInfo
+/// also pass the inheritable entries to the existing files of the folder and open each of them for it with a share mode
+/// that the caller cannot choose, which refuses a replace of such a file by a running service at that moment, as the
+/// `endpoint.json` of the service folder. The service needs no such pass: the files that it creates in these folders
+/// (`endpoint.json`, `service.lock`, the event files) carry the private list of their own creation, and a file created after
+/// this call inherits the private entry. The protection of the list comes from the control of the descriptor, `P` of its
+/// SDDL, which the system takes with the list, so the folder inherits no entry of its parent.
 pub fn make_private_directory(path: &Path) -> Result<()> {
     let user = User::current()
         .and_then(|user| user.text())
         .map_err(std::io::Error::other)?;
+    // FILE_FLAG_BACKUP_SEMANTICS opens a folder.
+    let folder = open_file(
+        path,
+        WRITE_DAC.0,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        None,
+    )?;
     with_descriptor(&private_directory_access(&user), |descriptor| {
-        let dacl = access_list(descriptor)
-            .map_err(|error| format!("private access list: {error}"))?
-            .ok_or("private access list: the descriptor has no access list")?;
-        let name = wide(path);
-        // SAFETY: name is a NUL-terminated path, and dacl points into the descriptor that is valid during the call.
+        // SAFETY: the handle of folder is open with WRITE_DAC, and descriptor is valid during the call.
         unsafe {
-            SetNamedSecurityInfoW(
-                PCWSTR(name.as_ptr()),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                Some(dacl),
-                None,
+            SetKernelObjectSecurity(
+                HANDLE(folder.as_raw_handle()),
+                DACL_SECURITY_INFORMATION,
+                descriptor,
             )
         }
-        // silent: ok turns the status of SetNamedSecurityInfoW into the Result reported on the next line.
-        .ok()
         .map_err(|error| io_error(error).to_string())
     })
     .map_err(std::io::Error::other)
