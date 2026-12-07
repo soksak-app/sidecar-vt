@@ -93,9 +93,10 @@ export function makeProgram() {
 }
 
 /** The folders that a test with its own PATH keeps so that make runs its recipes: /usr/bin and /bin, and on Windows the system
- * folder and the folder of node, which the recipes run, as an ordinary Windows has them, without sh (S331). */
+ * folder, as an ordinary Windows has it, without sh; and on every platform the folder of node, which the Makefile runs by name
+ * in its values and recipes, as every checkout that runs make has it (S331). */
 export function shellFolders() {
-  if (!windows) return ["/usr/bin", "/bin"];
+  if (!windows) return ["/usr/bin", "/bin", path.dirname(process.execPath)];
   const system = path.join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", "System32");
   return [system, path.dirname(process.execPath)];
 }

@@ -187,6 +187,9 @@ test("build, test and repeat check that cargo was found, and the check names the
       `make ${target} does not check that cargo was found`);
   }
   const home = windows ? "C:/nonexistent" : "/nonexistent";
+  // The PATH keeps node, which the check runs, and must hold no cargo, or the check would find one.
+  const found = shellFolders().filter((folder) => existsSync(path.join(folder, windows ? "cargo.exe" : "cargo")));
+  assert.deepEqual(found, [], "a folder of the PATH of the test holds cargo");
   const result = spawnSync(makeProgram(), ["-s", "--no-print-directory", "check-cargo"], {
     cwd: root,
     encoding: "utf8",
