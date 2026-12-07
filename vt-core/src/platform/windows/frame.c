@@ -101,10 +101,10 @@ typedef struct {
     double y;
     double width;
     double height;
-} FrameRect;
+} VtFrameRect;
 
-static FrameRect rect_make(double x, double y, double width, double height) {
-    FrameRect rect;
+static VtFrameRect rect_make(double x, double y, double width, double height) {
+    VtFrameRect rect;
     rect.x = x;
     rect.y = y;
     rect.width = width;
@@ -114,7 +114,7 @@ static FrameRect rect_make(double x, double y, double width, double height) {
 
 // The pixels of a rectangle given in the bottom-left coordinates of the draw: those whose centres it contains, on its
 // left and top edges but not on its right and bottom edges, clamped to the frame.
-static RECT rect_pixels(const Frame *frame, FrameRect rect) {
+static RECT rect_pixels(const Frame *frame, VtFrameRect rect) {
     double top = (double)frame->height - rect.y - rect.height;
     RECT pixels;
     pixels.left = (LONG)fmin(fmax(ceil(rect.x - 0.5), 0.0), (double)frame->width);
@@ -144,7 +144,7 @@ static RECT frame_box(const Frame *frame) {
 
 // Fills the pixels of rect within clip with a color, or with one minus each pixel for a difference fill, as the
 // difference with white gives. It writes the pixels directly, after GDI finished the drawing that it batched.
-static void pixels_fill(const Frame *frame, uint8_t *pixels, FrameRect rect, RECT clip, const uint8_t rgb[3],
+static void pixels_fill(const Frame *frame, uint8_t *pixels, VtFrameRect rect, RECT clip, const uint8_t rgb[3],
                         bool difference) {
     RECT area = rect_intersect(rect_pixels(frame, rect), clip);
     if (area.right <= area.left || area.bottom <= area.top) return;
@@ -501,7 +501,7 @@ static bool text_shape(HDC dc, const Utf16 *text, SCRIPT_STRING_ANALYSIS *analys
 }
 
 #ifdef SOKSAK_DIAGNOSTICS
-static void store_cell_bounds(RenderCell *cell, FrameRect bounds) {
+static void store_cell_bounds(RenderCell *cell, VtFrameRect bounds) {
     if (!cell || bounds.width <= 0 || bounds.height <= 0) return;
     cell->has_ink = 1;
     cell->ink_x = bounds.x;
@@ -536,7 +536,7 @@ static uint32_t text_font_runs(HDC dc, const Utf16 *text) {
 // black into a scratch DIB with a margin of span on each side and returns the pixels that the draw changed, in the
 // bottom-left coordinates of the frame. GDI states no ink bounds of a run with fallback fonts, so the drawn pixels are
 // the measure. Returns false when GDI fails.
-static bool text_ink(const Frame *frame, HFONT font, const Utf16 *text, int x, int y, int span, FrameRect *ink) {
+static bool text_ink(const Frame *frame, HFONT font, const Utf16 *text, int x, int y, int span, VtFrameRect *ink) {
     *ink = rect_make(0, 0, 0, 0);
     int margin = span;
     int width = span * 3;
@@ -728,7 +728,7 @@ static int frame_draw_gdi(Frame *frame, Surface *surface, Screen *screen, Metric
                 if (drawn && render_cell) {
                     render_cell->font_run_count = text_font_runs(painter.dc, &text);
                     int span = (int)(metrics->cell_width * (cell->width > 2 ? cell->width : 2) + metrics->cell_height);
-                    FrameRect ink;
+                    VtFrameRect ink;
                     drawn = text_ink(frame, font, &text, text_x, text_y, span, &ink);
                     if (drawn) store_cell_bounds(render_cell, ink);
                 }
@@ -743,7 +743,7 @@ static int frame_draw_gdi(Frame *frame, Surface *surface, Screen *screen, Metric
         if (cell->underline && cell->width > 0) {
             double thickness = underline_thickness > 1.0 ? underline_thickness : 1.0;
             double top = y + descent + underline_position - thickness / 2;
-            FrameRect underline = rect_make(x, top > y ? top : y, metrics->cell_width * (double)cell->width, thickness);
+            VtFrameRect underline = rect_make(x, top > y ? top : y, metrics->cell_width * (double)cell->width, thickness);
 #ifdef SOKSAK_DIAGNOSTICS
             if (render_cell) {
                 render_cell->has_underline = 1;
@@ -853,7 +853,7 @@ typedef struct {
 } ComposeRect;
 
 // Appends a rectangle given in the bottom-left coordinates of the draw, with the pixels that rect_pixels gives.
-static void compose_append(Buffer *rects, const Frame *frame, FrameRect rect, const uint8_t rgb[3], ComposeKind kind) {
+static void compose_append(Buffer *rects, const Frame *frame, VtFrameRect rect, const uint8_t rgb[3], ComposeKind kind) {
     RECT pixels = rect_pixels(frame, rect);
     ComposeRect item;
     memset(&item, 0, sizeof(item));
