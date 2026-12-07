@@ -40,6 +40,9 @@ pub fn monotonic_ns() -> u64 {
     units * 100
 }
 
+/// The separator of the entries of `PATH`.
+pub const PATH_LIST_SEPARATOR: char = ';';
+
 #[cfg(test)]
 mod tests {
     #[test]

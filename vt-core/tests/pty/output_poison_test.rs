@@ -12,6 +12,22 @@ pub(super) fn poison<T>(field: &Mutex<T>) {
     assert!(field.is_poisoned());
 }
 
+/// The program and the arguments that print `text` without a line end and end: `printf` of `/bin/sh`, or `set /p` of
+/// the command interpreter of Windows with no input.
+fn printing(text: &str) -> (String, Vec<String>) {
+    if cfg!(windows) {
+        (
+            std::env::var("ComSpec").expect("ComSpec names the command interpreter"),
+            vec!["/d".into(), "/c".into(), format!("<nul set /p ={text}")],
+        )
+    } else {
+        (
+            "/bin/sh".into(),
+            vec!["-c".into(), format!("printf {text}")],
+        )
+    }
+}
+
 pub(super) async fn completed(
     events: &TestEvents,
 ) -> (
@@ -23,20 +39,16 @@ pub(super) async fn completed(
     let lock = crate::platform::pty::native_pty_test_lock();
     let service = PtyService::new(events.handle());
     let (tx, mut rx) = crate::pty::output_channel();
+    let (program, arguments) = printing("retained");
     let id = service
-        .open(
-            "/bin/sh",
-            &["-c".into(), "printf retained".into()],
-            None,
-            80,
-            24,
-            tx,
-        )
+        .open(&program, &arguments, None, 80, 24, tx)
         .expect("open retained-output fixture");
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let mut exited = false;
         let mut bytes = Vec::new();
-        while !exited || bytes != b"retained" {
+        // A pseudoconsole of Windows writes its own control sequences around the output of the program, so the output
+        // holds the text and may hold more.
+        while !exited || !bytes.windows(8).any(|part| part == b"retained") {
             match rx.recv().await.expect("fixture event channel ended") {
                 DaemonEvent::Output { data, .. } => bytes.extend(data),
                 DaemonEvent::Exit { .. } => exited = true,

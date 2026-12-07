@@ -32,3 +32,6 @@ pub fn monotonic_ns() -> u64 {
     assert_eq!(status, 0, "the monotonic clock cannot be read");
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
+
+/// The separator of the entries of `PATH`.
+pub const PATH_LIST_SEPARATOR: char = ':';

@@ -482,13 +482,10 @@ pub fn canonical_config_dir(path: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn endpoint_is_atomic_and_private() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        fs::create_dir_all(directory.path()).unwrap();
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        files::make_private_directory(directory.path()).unwrap();
         let endpoint = Endpoint {
             protocol: PROTOCOL,
             pid: 123,
@@ -497,12 +494,12 @@ mod tests {
         };
         write_endpoint(directory.path(), &endpoint).unwrap();
         assert_eq!(read_endpoint(directory.path()).unwrap().protocol, PROTOCOL);
-        let mode = fs::metadata(directory.path().join("endpoint.json"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+        let path = directory.path().join("endpoint.json");
+        let metadata = fs::metadata(&path).unwrap();
+        assert!(
+            files::has_access(&path, &metadata, files::Access::Private),
+            "the endpoint is accessible to other users"
+        );
     }
 
     #[test]

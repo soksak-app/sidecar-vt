@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S329-2: Windows 에서 private file 과 service lock, file watch, locale, process 시작, process watch, stall dump, PTY session 이 동작한다. Session 은 close 가 끝내는 job object 와 함께 pseudoconsole 에서 돌고, program 의 마지막 출력은 그 끝 뒤에 읽힌다.
 - S329-1: workspace가 Windows에서 build된다. account, file, clock, service transport, PTY의 Unix code는 `vt-core/src/platform/unix/`에 있고, Windows는 account와 system module을 가지며, 다른 Windows module은 `not implemented on windows`로 답한다.
 - S328: 창이 가려지거나 숨었다가 다시 그리는 region은 화면이 마지막 frame 뒤로 바뀌지 않았어도, 그리고 전송 중인 frame의 답 뒤에 현재 화면을 한 번 그리므로, idle 터미널의 `sok capture --covered`가 끝없이 기다리지 않고 region이 새 frame을 보이는 것을 본다(core F1960).
 - S327: version은 0.0.55이며 release run이 0.0.54 이후의 작업을 게시한다. image 없는 surface의 program state와 activity(S306, S312, S313), owned session의 화면 watch(S310), owned session `read`의 행별 cell(S324), attach된 surface가 session과 공유하는 program status(S321), 요청에 답하는 `screen.read`(S309), shell 설정 옆의 program open(S307), 실행 중인 session의 hidden open(S304), session의 window에서 여는 주소(S305), root 없는 message의 거부(S320), setuid program이 있는 group의 member 읽기(S225), idle event writer, stall watch, timer 이유, scroll read tick(S308, S311, S314, S317), 시작 때 설치하는 stop handler(S322)다.

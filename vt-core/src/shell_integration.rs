@@ -86,7 +86,7 @@ fn write_file_with_access(path: &Path, content: &str, access: Access) -> Result<
     // silent: a file that cannot be read is written again below, and a failed write is an error.
     let same = fs::read(path).ok().as_deref() == Some(content.as_bytes())
         // silent: a file whose metadata cannot be read is written again.
-        && fs::metadata(path).is_ok_and(|metadata| files::has_access(&metadata, access));
+        && fs::metadata(path).is_ok_and(|metadata| files::has_access(path, &metadata, access));
     if same {
         return Ok(());
     }
@@ -139,7 +139,10 @@ pub fn browser_environment(root: &Path, path: Option<&str>) -> Vec<(String, Stri
     let folder = root.join("browser");
     let folder_text = folder.display().to_string();
     let path = match path {
-        Some(path) if !path.is_empty() => format!("{folder_text}:{path}"),
+        Some(path) if !path.is_empty() => format!(
+            "{folder_text}{}{path}",
+            crate::platform::system::PATH_LIST_SEPARATOR
+        ),
         // default: a session without PATH gets the browser folder alone.
         _ => folder_text.clone(),
     };

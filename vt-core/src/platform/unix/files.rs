@@ -74,8 +74,8 @@ impl Access {
     }
 }
 
-/// True when the permission bits of the file of `metadata` are those of `access`.
-pub fn has_access(metadata: &std::fs::Metadata, access: Access) -> bool {
+/// True when the permission bits of the file at `_path`, which `metadata` describes, are those of `access`.
+pub fn has_access(_path: &Path, metadata: &std::fs::Metadata, access: Access) -> bool {
     metadata.permissions().mode() & 0o777 == access.mode()
 }
 

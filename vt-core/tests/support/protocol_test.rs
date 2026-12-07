@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 
 fn test_connection(sender: mpsc::Sender<OutputLine>) -> Connection {
     Connection::new(
@@ -735,10 +735,28 @@ async fn a_message_with_an_empty_root_is_processed_as_its_own_root() {
     );
 }
 
-// The connection of this test is a pair of Unix domain sockets.
-#[cfg(unix)]
-async fn retained(
-    replies: &mut tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
+/// The shell of the tests that open real PTY sessions: the command interpreter on Windows, `/bin/sh` elsewhere.
+fn real_shell() -> String {
+    if cfg!(windows) {
+        std::env::var("ComSpec").expect("ComSpec names the command interpreter")
+    } else {
+        "/bin/sh".to_string()
+    }
+}
+
+/// The request line that opens a real PTY session of the shell of the tests for `surface`.
+fn real_open(surface: &str) -> String {
+    serde_json::json!({
+        "surface": surface,
+        "root": "/tmp",
+        "body": {"operation": "open", "shell": real_shell()},
+    })
+    .to_string()
+}
+
+/// Waits for the answer of the retain `request` among the replies.
+async fn retained<R: tokio::io::AsyncBufRead + Unpin>(
+    replies: &mut tokio::io::Lines<R>,
     request: &str,
 ) -> String {
     loop {
@@ -755,7 +773,6 @@ async fn retained(
 
 // After retain closes the surface actions of real PTY sessions on a persistent connection, the
 // input loop must still handle the next request at once.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -765,8 +782,8 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
         bytes
     };
     for round in 0..10 {
-        let (client, service) = tokio::net::UnixStream::pair().unwrap();
-        let (service_read, service_write) = service.into_split();
+        let (client, (service_read, service_write)) =
+            crate::platform::service_transport::pair().await;
         let pty = Arc::new(crate::pty::PtyService::new(
             crate::events::test_support::TestEvents::new().handle(),
         ));
@@ -784,11 +801,11 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
                 log: crate::events::test_support::TestEvents::new().handle(),
             },
         ));
-        let (client_read, mut client_write) = client.into_split();
+        let (client_read, mut client_write) = tokio::io::split(client);
         let mut replies = tokio::io::BufReader::new(client_read).lines();
         for surface in ["s1", "s2"] {
             client_write
-                .write_all(&line(&format!(r#"{{"surface":"{surface}","root":"/tmp","body":{{"operation":"open","shell":"/bin/sh"}}}}"#)))
+                .write_all(&line(&real_open(surface)))
                 .await
                 .unwrap();
         }
@@ -820,7 +837,6 @@ async fn a_request_after_retain_closes_pty_sessions_is_handled_at_once() {
 // Owner close ends the PTY sessions of that owner. A surface action whose session has ended ends by
 // itself, so when the session ends before the surface action is closed, that close receives no
 // answer (core F98). The close-owner of an open PTY session must answer with success.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn close_owner_closes_open_pty_surfaces_without_error() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -830,8 +846,8 @@ async fn close_owner_closes_open_pty_surfaces_without_error() {
         bytes
     };
     for round in 0..5 {
-        let (client, service) = tokio::net::UnixStream::pair().unwrap();
-        let (service_read, service_write) = service.into_split();
+        let (client, (service_read, service_write)) =
+            crate::platform::service_transport::pair().await;
         let pty = Arc::new(crate::pty::PtyService::new(
             crate::events::test_support::TestEvents::new().handle(),
         ));
@@ -854,11 +870,11 @@ async fn close_owner_closes_open_pty_surfaces_without_error() {
                 log: crate::events::test_support::TestEvents::new().handle(),
             },
         ));
-        let (client_read, mut client_write) = client.into_split();
+        let (client_read, mut client_write) = tokio::io::split(client);
         let mut replies = tokio::io::BufReader::new(client_read).lines();
         for surface in ["s1", "s2"] {
             client_write
-                .write_all(&line(&format!(r#"{{"surface":"{surface}","root":"/tmp","body":{{"operation":"open","shell":"/bin/sh"}}}}"#)))
+                .write_all(&line(&real_open(surface)))
                 .await
                 .unwrap();
             // Surface actions process commands in the order they were received, so when the screen

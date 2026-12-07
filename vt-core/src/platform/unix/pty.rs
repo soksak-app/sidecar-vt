@@ -116,6 +116,12 @@ impl MasterWriter {
     }
 }
 
+/// Closes the master of a session. The terminal of macOS and Linux closes at once.
+pub fn close_master(master: Option<Box<dyn MasterPty + Send>>) -> Result<(), String> {
+    drop(master);
+    Ok(())
+}
+
 /// The process group of a session: the child starts a new session (setsid) before its program starts, so its process
 /// group is its pid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
