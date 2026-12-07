@@ -40,9 +40,13 @@ test("make release writes the npm pack file of vt-alacritty named with the platf
   // told not to.
   const result = spawnSync("make", ["--no-print-directory", "-n", "release", "OUT=/releases"], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 25000 });
   assert.equal(result.status, 0, result.stderr);
+  // The pack runs in scripts/pack.mjs, so the recipe holds no syntax of a POSIX shell and runs with cmd.exe as well as with sh
+  // (S331).
   const pack = lines(result.stdout).trim().split("\n").at(-1);
-  assert.match(pack, /npm pack --silent --pack-destination \/releases/, `make release runs ${JSON.stringify(pack)}`);
-  assert.match(pack, /-(?:darwin|linux|windows)-(?:arm64|x64)\.tgz"$/, `make release names the release with the platform: ${pack}`);
+  assert.match(pack, /^node scripts\/pack\.mjs "\/releases" "(?:darwin|linux|windows)-(?:arm64|x64)"$/, `make release runs ${JSON.stringify(pack)}`);
+  const script = read("scripts/pack.mjs");
+  assert.match(script, /"pack", "--silent", "--pack-destination", out, "\.\/vt-alacritty"/, "scripts/pack.mjs must run npm pack of vt-alacritty into the folder");
+  assert.match(script, /-\$\{platform\}\.tgz/, "scripts/pack.mjs must name the release with the platform");
   assert.doesNotMatch(read("Makefile"), /\bSOK\b|sidecar release/, "the Makefile must not name a sok");
 });
 
@@ -50,9 +54,10 @@ test("the checks and the release run on the runner of each release platform", { 
   const ci = read(".github/workflows/ci.yml");
   for (const [file, text] of [["ci.yml", ci], ["release.yml", release]]) {
     assert.match(text, /^ {8}os: \[macos-15, ubuntu-24\.04, windows-latest\]$/m, `${file} must run on darwin-arm64, linux-x64 and windows-x64 runners`);
-    // The Makefile and the steps are sh: each step of each runner runs in bash, which Git for Windows brings, and the Windows
-    // runner installs GNU make. A checkout of Windows writes the line ends of Windows, which the checks and the tests read as
-    // other text, so the checkout keeps the line ends of the repository (S329-5).
+    // The steps are bash: each step of each runner runs in bash, which Git for Windows brings, and the Windows runner installs
+    // GNU make, which runs the recipes with the sh that it finds there; the recipes run with cmd.exe as well (S331). A checkout
+    // of Windows writes the line ends of Windows, which the checks and the tests read as other text, so the checkout keeps the
+    // line ends of the repository (S329-5).
     assert.match(text, /^ {4}defaults:\n {6}run:\n {8}shell: bash$/m, `${file} must run each step in bash`);
     assert.match(text, /if: runner\.os == 'Windows'\n {8}run: git config --global core\.autocrlf false\n {6}- uses: actions\/checkout@v4/,
       `${file} must check out the line ends of the repository on Windows`);

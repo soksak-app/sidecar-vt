@@ -1,7 +1,7 @@
 // The parts of the node tests that differ between Windows and the Unix systems, so that each test states one contract and
 // runs on every platform (S329-5). The name of this file matches no test pattern of `node --test`.
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -85,16 +85,26 @@ export function programOnPath(name) {
 
 /**
  * The make that runs the Makefile: /usr/bin/make on macOS and Linux, where it is the GNU Make 3.81 of macOS whose lookup of a
- * recipe program S164 describes, and the GNU make on PATH on Windows, which runs the recipes with the sh of Git for Windows.
+ * recipe program S164 describes, and the GNU make on PATH on Windows, which runs the recipes with sh when it finds sh on PATH
+ * and otherwise with cmd.exe or as programs.
  */
 export function makeProgram() {
   return windows ? programOnPath("make") : "/usr/bin/make";
 }
 
-/** The folders that a test with its own PATH keeps so that make finds its shell: /usr/bin and /bin, and on Windows the folder of
- * the sh of Git for Windows. */
+/** The folders that a test with its own PATH keeps so that make runs its recipes: /usr/bin and /bin, and on Windows the system
+ * folder and the folder of node, which the recipes run, as an ordinary Windows has them, without sh (S331). */
 export function shellFolders() {
-  return windows ? [path.dirname(programOnPath("sh"))] : ["/usr/bin", "/bin"];
+  if (!windows) return ["/usr/bin", "/bin"];
+  const system = path.join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", "System32");
+  return [system, path.dirname(process.execPath)];
+}
+
+/** An environment that is env without the folders of PATH that hold sh, as the PATH of an ordinary Windows (S331). */
+export function withoutSh(env = process.env) {
+  const key = pathKey(env);
+  const folders = (env[key] ?? "").split(path.delimiter).filter((folder) => folder && !existsSync(path.join(folder, "sh.exe")));
+  return { ...env, [key]: folders.join(path.delimiter) };
 }
 
 /** The output of a program with the line ends of Unix: make for Windows writes `\r\n`. */
