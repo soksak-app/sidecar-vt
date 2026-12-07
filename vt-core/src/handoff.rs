@@ -167,7 +167,8 @@ fn write(folder: &Path, record: &Record) -> Result<(), Refusal> {
         )
     };
     std::fs::write(&temporary, record.body().to_string()).map_err(failed)?;
-    std::fs::rename(&temporary, &path).map_err(|error| {
+    // A reader of the record at this moment does not stop the replace (S331).
+    crate::platform::files::replace(&temporary, &path).map_err(|error| {
         // The temporary file holds no record until the rename, so a failed rename removes it.
         if let Err(removal) = std::fs::remove_file(&temporary) {
             return refusal(

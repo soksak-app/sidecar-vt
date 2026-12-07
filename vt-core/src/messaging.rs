@@ -580,7 +580,8 @@ impl Registration {
             .and_then(|mut file| {
                 std::io::Write::write_all(&mut file, text.as_bytes())?;
                 drop(file);
-                std::fs::rename(&temporary, sender.join(&name))
+                // A reader of a notice of the same name does not stop the replace (S331).
+                crate::platform::files::replace(&temporary, &sender.join(&name))
             });
         match written {
             Ok(()) => Ok(name),

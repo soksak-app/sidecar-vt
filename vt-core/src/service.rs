@@ -121,7 +121,9 @@ fn write_endpoint(service_dir: &Path, endpoint: &Endpoint) -> Result<(), String>
     file.write_all(&bytes)
         .map_err(|e| format!("write endpoint: {e}"))?;
     file.sync_all().map_err(|e| format!("sync endpoint: {e}"))?;
-    fs::rename(temporary, service_dir.join("endpoint.json"))
+    drop(file);
+    // A host that reads endpoint.json at this moment does not stop the replace (S331).
+    files::replace(&temporary, &service_dir.join("endpoint.json"))
         .map_err(|e| format!("publish endpoint: {e}"))
 }
 

@@ -1270,7 +1270,8 @@ impl Output {
             }
         };
         for n in (1..self.generations).rev() {
-            match std::fs::rename(generation(n), generation(n + 1)) {
+            // A reader of an earlier generation does not stop the move of the rotation (S331).
+            match crate::platform::files::replace(&generation(n), &generation(n + 1)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
@@ -1281,7 +1282,7 @@ impl Output {
                 }
             }
         }
-        std::fs::rename(&path, generation(1))
+        crate::platform::files::replace(&path, &generation(1))
             .map_err(|error| format!("rotation could not move {}: {error}", path.display()))?;
         // The new file is opened before the old one is released, so a failure leaves the writer with a file to write.
         let full = self.files[channel].file.take();

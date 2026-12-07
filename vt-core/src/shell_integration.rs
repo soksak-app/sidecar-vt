@@ -96,26 +96,15 @@ fn write_file_with_access(path: &Path, content: &str, access: Access) -> Result<
         .map_err(|error| format!("write shell integration file {}: {error}", path.display()))?;
     file.write_all(content.as_bytes())
         .map_err(|error| format!("write shell integration file {}: {error}", path.display()))?;
-    match file.persist(path) {
-        Ok(_) => Ok(()),
-        // Windows refuses a rename onto a file that another session renames or reads at the same moment
-        // (ERROR_ACCESS_DENIED), where a POSIX rename replaces the name. The file is put in place whole by its rename, so
-        // when the path now holds these contents with this access, another session installed the same file, which is the
-        // aim of this write (S331).
-        Err(_)
-            // silent: a file that cannot be read is not the same file, and the refusal of the rename is the error.
-            if fs::read(path).ok().as_deref() == Some(content.as_bytes())
-                // silent: as above.
-                && fs::metadata(path).is_ok_and(|metadata| files::has_access(path, &metadata, access)) =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(format!(
-            "install shell integration file {}: {}",
-            path.display(),
-            error.error
-        )),
-    }
+    // The replace of the platform puts the file in place with POSIX semantics, also over a file that another session
+    // replaces or reads at the same moment; the persist of tempfile calls MoveFileExW on Windows, which refuses that (S331).
+    // The temporary path removes its file when the replace failed.
+    let temporary = file.into_temp_path();
+    files::replace(&temporary, path)
+        .map_err(|error| format!("install shell integration file {}: {error}", path.display()))?;
+    // silent: the file is at path now, and keep only stops the removal of the temporary name, which no longer exists.
+    let _ = temporary.keep();
+    Ok(())
 }
 
 /// Prepares the integration directory in the temporary directory of the account and returns its

@@ -22,12 +22,13 @@ use windows::Win32::Security::{
     SECURITY_ATTRIBUTES,
 };
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
-    FILE_CREATION_DISPOSITION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA,
-    GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
-    OPEN_ALWAYS, OPEN_EXISTING, UnlockFileEx,
+    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
+    FILE_ATTRIBUTE_NORMAL, FILE_CREATION_DISPOSITION, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_WRITE,
+    FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_WRITE_DATA, FileRenameInfoEx, GetFileInformationByHandle,
+    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, OPEN_ALWAYS, OPEN_EXISTING,
+    SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx,
 };
 use windows::Win32::System::IO::OVERLAPPED;
 use windows::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
@@ -309,6 +310,59 @@ pub fn private_temporary_file_in(
     Ok(tempfile::NamedTempFile::from_parts(file, path))
 }
 
+/// The flags of FILE_RENAME_INFO for the class FileRenameInfoEx (Windows 10 1709 and later).
+const FILE_RENAME_FLAG_REPLACE_IF_EXISTS: u32 = 0x1;
+const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x2;
+
+/// Moves the file at `from` to `to` and replaces a file at `to` with POSIX semantics, as `rename` of Unix does: the name
+/// `to` names the moved file at once, even while another open holds the replaced file with FILE_SHARE_DELETE, as every open
+/// of this module and of std does, and that open keeps reading the replaced content. MoveFileExW, which the persist of
+/// tempfile calls, fails with ERROR_ACCESS_DENIED while any handle to the replaced file is open, and std::fs::rename falls
+/// back to it on a file system without these semantics. This call does not fall back: a file system that refuses POSIX
+/// semantics, such as FAT, fails the replace with its error, so a replace that a reader can break is not hidden. The same
+/// call replaces the files of sidecar-files on Windows.
+pub fn replace(from: &Path, to: &Path) -> Result<()> {
+    let target = std::path::absolute(to)?;
+    let name = wide(&target);
+    // The source is opened for deletion, which a rename needs, and shares everything, so the open stops no reader of it. A
+    // symbolic link is moved itself, as std::fs::rename moves it.
+    let source = open_file(
+        from,
+        DELETE.0 | SYNCHRONIZE.0,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+        None,
+    )?;
+    let header = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The name keeps its NUL, which FileNameLength does not count.
+    let size = header + name.len() * size_of::<u16>();
+    // The buffer of u64 aligns the structure, whose RootDirectory is a pointer.
+    let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: the buffer holds the header and the name, is aligned to 8 bytes and is zeroed, so the fields written here are
+    // inside it and RootDirectory stays null.
+    unsafe {
+        (*info).Anonymous.Flags =
+            FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        (*info).FileNameLength = ((name.len() - 1) * size_of::<u16>()) as u32;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            (&raw mut (*info).FileName).cast::<u16>(),
+            name.len(),
+        );
+    }
+    // SAFETY: the handle of source is open with DELETE, and the buffer of size bytes holds a FILE_RENAME_INFO with its name.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(source.as_raw_handle()),
+            FileRenameInfoEx,
+            buffer.as_ptr().cast(),
+            size as u32,
+        )
+    }
+    .map_err(io_error)
+}
+
 /// Opens the lock file at `path` to read and write, and creates it with the private access list when it does not exist.
 pub fn open_private_lock(path: &Path) -> Result<File> {
     open_private(path, GENERIC_READ.0 | GENERIC_WRITE.0, OPEN_ALWAYS)
@@ -466,6 +520,24 @@ mod tests {
         let metadata = std::fs::metadata(&path).expect("the file exists");
         assert!(has_access(&path, &metadata, Access::Executable));
         assert_eq!(std::fs::read(&path).expect("the file reads"), b"echo");
+    }
+
+    // A reader that holds the file open does not stop its replace, and keeps reading the replaced content (S331).
+    #[test]
+    fn a_replace_over_a_file_that_a_reader_holds_succeeds() {
+        use std::io::Read;
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let path = root.path().join(".zshenv");
+        std::fs::write(&path, b"old").expect("the file is written");
+        let mut reader = File::open(&path).expect("a reader opens the file");
+        let staged = root.path().join("staged");
+        std::fs::write(&staged, b"new").expect("the staged file is written");
+        replace(&staged, &path).expect("the replace succeeds while the reader holds the file");
+        assert_eq!(std::fs::read(&path).expect("the file reads"), b"new");
+        assert!(!staged.exists(), "the staged name is gone");
+        let mut held = Vec::new();
+        reader.read_to_end(&mut held).expect("the reader reads");
+        assert_eq!(held, b"old");
     }
 
     #[test]

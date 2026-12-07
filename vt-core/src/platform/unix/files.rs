@@ -86,6 +86,12 @@ pub fn private_temporary_file_in(folder: &Path, access: Access) -> Result<tempfi
         .tempfile_in(folder)
 }
 
+/// Moves the file at `from` to `to` and replaces a file at `to` in one step: `rename` of POSIX, after which the name `to`
+/// names the moved file and a reader that holds the replaced file open keeps reading the replaced content.
+pub fn replace(from: &Path, to: &Path) -> Result<()> {
+    std::fs::rename(from, to)
+}
+
 /// Opens the lock file at `path` to read and write, and creates it with mode 0600 when it does not exist.
 pub fn open_private_lock(path: &Path) -> Result<File> {
     OpenOptions::new()
