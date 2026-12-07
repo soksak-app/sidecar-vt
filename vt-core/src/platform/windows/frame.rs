@@ -39,6 +39,7 @@ mod tests {
         CloseHandle, DUPLICATE_HANDLE_OPTIONS, DuplicateHandle, HANDLE,
     };
     use windows::Win32::System::Memory::{FILE_MAP_READ, MapViewOfFile, UnmapViewOfFile};
+    use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
     /// The access with which the host duplicates the handle of a section (core
@@ -100,26 +101,42 @@ mod tests {
         }
     }
 
+    /// The size of a page, to which the system rounds the size of a section of the paging file up.
+    fn page_size() -> usize {
+        let mut system = SYSTEM_INFO::default();
+        // SAFETY: system lives during the call, which writes it.
+        unsafe { GetSystemInfo(&mut system) };
+        system.dwPageSize as usize
+    }
+
+    // The section holds width x 4 x height bytes rounded up to the page size, the MaximumSize that the host checks (core
+    // docs/spec/native-surfaces.md#image-frames-on-windows): a view of the whole rounded size maps and a larger one does
+    // not. The size of the frame is not a multiple of the page size, so the rounding shows.
     #[test]
-    fn the_section_of_a_frame_holds_exactly_width_times_four_times_height_bytes() {
+    fn the_section_of_a_frame_holds_width_times_four_times_height_bytes_rounded_up_to_the_page() {
         let (width, height) = (37u32, 11u32);
-        let frame = Frame::new(width, height).expect("frame");
-        let section = host_duplicate(&frame);
         let size = (width * 4 * height) as usize;
-        assert!(
-            view_bytes(section, size).is_some(),
-            "a view of width x 4 x height bytes maps"
+        let page = page_size();
+        let rounded = size.div_ceil(page) * page;
+        assert_ne!(
+            size, rounded,
+            "the size of the test frame is not a multiple of the page size"
         );
-        assert!(
-            view_bytes(section, size + 1).is_none(),
-            "a view past width x 4 x height bytes does not map"
-        );
-        unsafe { CloseHandle(section) }.expect("close the duplicate");
-        let strip = Frame::new_strip(width, height).expect("strip frame");
-        let section = host_duplicate(&strip);
-        assert!(view_bytes(section, size).is_some());
-        assert!(view_bytes(section, size + 1).is_none());
-        unsafe { CloseHandle(section) }.expect("close the duplicate");
+        for frame in [
+            Frame::new(width, height).expect("frame"),
+            Frame::new_strip(width, height).expect("strip frame"),
+        ] {
+            let section = host_duplicate(&frame);
+            assert!(
+                view_bytes(section, rounded).is_some(),
+                "a view of the rounded size maps"
+            );
+            assert!(
+                view_bytes(section, rounded + 1).is_none(),
+                "a view past the rounded size does not map"
+            );
+            unsafe { CloseHandle(section) }.expect("close the duplicate");
+        }
     }
 
     #[test]

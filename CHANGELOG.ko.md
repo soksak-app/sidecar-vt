@@ -1,6 +1,6 @@
 # 변경 기록
 
-- S329-4: Windows에서 frame을 GDI와 Uniscribe로 width × 4 × height byte의 paging file 기반 section에 그리고, inline image를 Windows Imaging Component로 decode하며, system fixed-pitch font는 Consolas이고, image envelope은 section의 handle을 `{"kind":"section","handle":<value>}`로 가리킨다. 검증: frame도 font도 만들지 않던 S329-1 frame의 Red, Green은 lead의 실행 대기 중.
+- S329-4: Windows에서 frame을 GDI와 Uniscribe로 width × 4 × height byte를 page 크기로 올림한 paging file 기반 section에 그리고, inline image를 Windows Imaging Component로 decode하며, system fixed-pitch font는 Consolas이고, image envelope은 section의 handle을 `{"kind":"section","handle":<value>}`로 가리킨다. 검증: frame도 font도 만들지 않던 S329-1 frame의 Red, Green은 lead의 실행 대기 중.
 - S329-3: Windows 에서 persistent service 는 named pipe `\\.\pipe\soksak-service-<executable-name>-<pid>` 에서 listen 한다. 이 pipe 는 그 user 만 열 수 있고, remote client 를 거부하며, 두 번째 서비스가 그 이름을 가질 수 없다. 서비스는 console control event 에서 멈춘다. 검증: `not implemented on windows` 응답의 Red, Green 은 lead 의 실행 대기 중.
 - S329-2: Windows 에서 private file 과 service lock, file watch, locale, process 시작, process watch, stall dump, PTY session 이 동작한다. Session 은 close 가 끝내는 job object 와 함께 pseudoconsole 에서 돌고, program 의 마지막 출력은 그 끝 뒤에 읽힌다.
 - S329-1: workspace가 Windows에서 build된다. account, file, clock, service transport, PTY의 Unix code는 `vt-core/src/platform/unix/`에 있고, Windows는 account와 system module을 가지며, 다른 Windows module은 `not implemented on windows`로 답한다.

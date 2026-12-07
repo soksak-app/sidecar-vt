@@ -1,6 +1,7 @@
 // The native frame of Windows (vt-core/src/frame.h). It draws the screen with GDI into a section backed by the paging
-// file that the frame creates with CreateFileMappingW, without a name, of exactly width x 4 x height bytes (core
-// docs/spec/native-surfaces.md#image-frames-on-windows). CreateDIBSection maps that section as a top-down 32-bit DIB, so
+// file that the frame creates with CreateFileMappingW, without a name, of width x 4 x height bytes rounded up to the page
+// size, the size that the system gives a section of the paging file and that the host checks (core
+// docs/spec/native-surfaces.md#image-frames-on-windows); the frame and the host use its first width x 4 x height bytes. CreateDIBSection maps that section as a top-down 32-bit DIB, so
 // its rows are width x 4 bytes, top row first, without padding, in the byte order B, G, R, X. GDI leaves the fourth byte
 // of the pixels that it draws undefined, so the draw sets it to 255 at its end: every pixel of a frame is opaque, and an
 // opaque premultiplied bgra8 pixel equals its straight value. Uniscribe shapes the text of each cell and chooses the
@@ -252,7 +253,10 @@ static bool painter_begin(Painter *painter, HBITMAP bitmap, HFONT font) {
 // Creates the frame memory of a frame of the given size: the section backed by the paging file and the DIB over it.
 // Returns false on failure, with nothing left open.
 static bool frame_target_create(Frame *frame) {
-    uint64_t size = (uint64_t)frame->width * 4 * frame->height;
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    uint64_t page = system.dwPageSize;
+    uint64_t size = ((uint64_t)frame->width * 4 * frame->height + page - 1) / page * page;
     HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, (DWORD)(size >> 32),
                                         (DWORD)(size & 0xffffffffu), NULL);
     if (!section) return false;
