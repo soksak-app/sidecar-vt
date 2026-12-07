@@ -1066,15 +1066,23 @@ async fn session_io(mut io: SessionIo) {
         complete_write(&session, write, Err(reason.to_string()));
     }
     // The end of the child leaves its last output in the terminal. A platform whose terminal hands that output over only
-    // at the close of its master (Windows) closes the master here.
-    let last_output = if !closing {
+    // at the close of its master (Windows) closes the master here, after the end of the child, and gathers the output up
+    // to the end of its pipe, which can exceed one buffer; all of it is handed over in buffers (S332-1).
+    let mut last_output = Vec::new();
+    if !closing {
         reader
             .end_of_output(|| session.recover(&session.master, "master").take())
             .await;
-        read_remaining_output(&session, &mut reader, &mut buffer)
-    } else {
-        0
-    };
+        loop {
+            let read = read_remaining_output(&session, &mut reader, &mut buffer);
+            if read > 0 {
+                last_output.push(buffer[..read].to_vec());
+            }
+            if read < buffer.len() || !crate::platform::pty::LAST_OUTPUT_ENDS {
+                break;
+            }
+        }
+    }
     // A process with unread terminal output exits only after that output drains or the master
     // closes, and the reads may have stopped, so the descriptors close before the wait for the child.
     // Between this close and the end event, a resize or a write of the session fails on the closed
@@ -1086,16 +1094,16 @@ async fn session_io(mut io: SessionIo) {
     }
     drop(reader);
     drop(writer);
-    if last_output > 0 {
-        buffer.truncate(last_output);
+    for data in last_output {
+        let bytes = data.len();
         send_last_output(
             &session,
             &output,
             DaemonEvent::Output {
                 session_id: session.id.clone(),
-                data: buffer,
+                data,
             },
-            last_output,
+            bytes,
         )
         .await;
     }

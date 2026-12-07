@@ -274,6 +274,10 @@ impl MasterWriter {
     }
 }
 
+/// Whether the output that remains after the end of the child ends: `MasterReader::end_of_output` gathered it until the
+/// end of the output pipe, after the close of the pseudoconsole, so the session hands all of it over.
+pub const LAST_OUTPUT_ENDS: bool = true;
+
 /// Closes the master of a session on a thread of its own: the close of a pseudoconsole waits until its output is read,
 /// which the reader thread does, and the caller holds no lock that the session task needs during that wait.
 pub fn close_master(master: Option<Box<dyn MasterPty + Send>>) -> Result<(), String> {

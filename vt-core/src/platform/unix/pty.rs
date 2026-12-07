@@ -116,6 +116,10 @@ impl MasterWriter {
     }
 }
 
+/// Whether the output that remains after the end of the child ends: on macOS and Linux a job of the session can hold the
+/// terminal and write on, so the session reads one buffer of it.
+pub const LAST_OUTPUT_ENDS: bool = false;
+
 /// Closes the master of a session. The terminal of macOS and Linux closes at once.
 pub fn close_master(master: Option<Box<dyn MasterPty + Send>>) -> Result<(), String> {
     drop(master);

@@ -329,6 +329,58 @@ async fn pty_measurement_rejects_unknown_and_closed_sessions() {
     );
 }
 
+// A child that writes one word without a line end and ends at once leaves that word in the output of the session, before
+// the end of the session. On Windows the pseudoconsole hands that output over only at its close: the session closes it
+// after the end of the child and reads its output pipe until the pipe ends (S332-1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_last_word_of_a_child_that_ends_at_once_reaches_the_session() {
+    let _test_lock = lifecycle_test_lock().await;
+    let _native_test_lock = native_pty_test_lock();
+    let service = PtyService::new(events_test::TestEvents::new().handle());
+    let (tx, mut rx) = soksak_sidecar_vt_core::pty::output_channel();
+    let (program, args) = if cfg!(windows) {
+        (
+            std::env::var("ComSpec").expect("ComSpec names the command interpreter"),
+            vec![
+                "/d".to_string(),
+                "/c".into(),
+                "<nul set /p =lastword".into(),
+            ],
+        )
+    } else {
+        (
+            "/bin/sh".to_string(),
+            vec!["-c".to_string(), "printf lastword".into()],
+        )
+    };
+    let session = service
+        .open(&program, &args, None, 80, 24, tx)
+        .expect("PTY setup failed; real PTY errors must fail this test");
+    let mut output = Vec::new();
+    let ended = timeout(Duration::from_secs(10), async {
+        loop {
+            match rx.recv().await {
+                Some(DaemonEvent::Output { data, .. }) => output.extend(data),
+                Some(DaemonEvent::Exit { .. }) | None => return,
+                Some(_) => {}
+            }
+        }
+    })
+    .await;
+    let text = String::from_utf8_lossy(&output);
+    assert!(
+        ended.is_ok(),
+        "the session did not end within 10 s; output {text:?}"
+    );
+    // A pseudoconsole of Windows writes its own control sequences around the output of the program.
+    assert!(
+        text.contains("lastword"),
+        "the last word is missing from the output {text:?}"
+    );
+    // silent: the session ended with its child, and a close of an ended session is not what this test judges.
+    let _ = service.close(&session);
+}
+
 // The contract for the cumulative bytes of child output that the reader has read. A silent child
 // that prints only known bytes makes the counter reach exactly that number. This verifies the
 // diagnostic question of whether child output followed a mouse-up. stty -opost disables output
