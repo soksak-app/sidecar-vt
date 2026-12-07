@@ -97,10 +97,18 @@ mod tests {
     #[test]
     fn the_dump_names_the_threads_of_the_process() {
         let (end, ended) = std::sync::mpsc::channel::<()>();
+        let (started, running) = std::sync::mpsc::channel::<()>();
+        // The standard library names a thread from inside it, with SetThreadDescription at its start, so the dump waits
+        // until the thread runs; a dump taken before found the thread without a name (S332-2).
         let named = std::thread::Builder::new()
             .name("stall-sample-test".to_string())
-            .spawn(move || ended.recv())
+            .spawn(move || {
+                // silent: the test waits on the receiver below, so it is there.
+                let _ = started.send(());
+                ended.recv()
+            })
             .expect("the named thread starts");
+        running.recv().expect("the named thread runs");
         let folder = tempfile::tempdir().expect("a temporary folder");
         let path = folder.path().join("stall.txt");
         sample_threads(&path).expect("the dump is written");
