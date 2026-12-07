@@ -17,13 +17,28 @@
 //!   cargo run --release -p soksak-sidecar-vt-core --example measure_program_redraw -- --refresh-rates 120[,60]
 //!     [--programs less,vim,htop] [--repeats 20] [--by 50] [--rows 40] [--cols 120] [--observe-ms 2000] [--load]
 
+// The measurement reads a PTY with poll and its master descriptor, which Windows does not have; the make target runs it on
+// macOS. On Windows the example is built with a main that says so, so every target of the workspace builds there (S331).
+#[cfg(not(unix))]
+fn main() {
+    eprintln!(
+        "measure_program_redraw measures a PTY with poll, which Windows does not have; it runs on macOS and Linux"
+    );
+    std::process::exit(2);
+}
+
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 /// The options of a run.
+#[cfg(unix)]
 struct Options {
     programs: Vec<String>,
     repeats: usize,
@@ -36,12 +51,14 @@ struct Options {
 }
 
 /// The outputs that followed one scroll: the time from the keys to the first output and the gaps between outputs.
+#[cfg(unix)]
 struct Redraw {
     first: Duration,
     gaps: Vec<Duration>,
     outputs: usize,
 }
 
+#[cfg(unix)]
 fn main() {
     let options = match parse(std::env::args().skip(1).collect()) {
         Ok(options) => options,
@@ -65,6 +82,7 @@ fn main() {
     }
 }
 
+#[cfg(unix)]
 fn parse(arguments: Vec<String>) -> Result<Options, String> {
     let mut options = Options {
         programs: vec!["less".into(), "vim".into(), "htop".into()],
@@ -123,6 +141,7 @@ fn parse(arguments: Vec<String>) -> Result<Options, String> {
 }
 
 /// Runs one program in a PTY and returns the redraws of its scrolls.
+#[cfg(unix)]
 fn measure(program: &str, options: &Options) -> Result<Vec<Redraw>, String> {
     let folder = tempfile::tempdir().map_err(|error| format!("temporary folder: {error}"))?;
     let file = folder.path().join("numbered.txt");
@@ -250,6 +269,7 @@ fn measure(program: &str, options: &Options) -> Result<Vec<Redraw>, String> {
     Ok(redraws)
 }
 
+#[cfg(unix)]
 fn send(writer: &mut Box<dyn Write + Send>, bytes: &[u8]) -> Result<(), String> {
     writer
         .write_all(bytes)
@@ -258,6 +278,7 @@ fn send(writer: &mut Box<dyn Write + Send>, bytes: &[u8]) -> Result<(), String> 
 }
 
 /// Reads outputs until none came for `observe`, and returns them as one redraw from the first output.
+#[cfg(unix)]
 fn settle(
     outputs: &mut Outputs,
     observe: Duration,
@@ -267,6 +288,7 @@ fn settle(
 }
 
 /// Reads outputs after `sent` until none came for `observe`, and returns the time to the first output and the gaps between them.
+#[cfg(unix)]
 fn settle_after(
     outputs: &mut Outputs,
     sent: Instant,
@@ -299,11 +321,13 @@ fn settle_after(
 }
 
 /// The output side of the PTY: each read is one output, and the time of an output is the time at which `poll` reported it.
+#[cfg(unix)]
 struct Outputs {
     reader: Box<dyn Read + Send>,
     fd: std::os::fd::RawFd,
 }
 
+#[cfg(unix)]
 impl Outputs {
     /// Whether output is ready within `observe`.
     fn readable(&self, observe: Duration) -> Result<bool, String> {
@@ -325,11 +349,13 @@ impl Outputs {
 }
 
 /// The cursor key mode (DECCKM) that the output of the program set.
+#[cfg(unix)]
 #[derive(Default)]
 struct CursorKeys {
     application: bool,
 }
 
+#[cfg(unix)]
 impl CursorKeys {
     fn scan(&mut self, bytes: &[u8]) {
         for window in bytes.windows(5) {
@@ -359,11 +385,13 @@ impl CursorKeys {
 }
 
 /// The `yes` processes that load each processor during the repeats.
+#[cfg(unix)]
 #[derive(Default)]
 struct Load {
     children: Vec<Child>,
 }
 
+#[cfg(unix)]
 impl Load {
     fn start() -> Result<Load, String> {
         let count = std::thread::available_parallelism()
@@ -394,6 +422,7 @@ impl Load {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Load {
     fn drop(&mut self) {
         for child in &mut self.children {
@@ -408,10 +437,12 @@ impl Drop for Load {
 }
 
 /// The display frames of `time` at `rate`, rounded up.
+#[cfg(unix)]
 fn frames(time: Duration, rate: u32) -> u64 {
     (time.as_nanos() * u128::from(rate)).div_ceil(1_000_000_000) as u64
 }
 
+#[cfg(unix)]
 fn report(program: &str, options: &Options, redraws: &[Redraw]) {
     let first = redraws
         .iter()

@@ -318,15 +318,9 @@ async fn pty_measurement_rejects_unknown_and_closed_sessions() {
         "an unknown session must not report a measurement"
     );
     let (tx, _rx) = soksak_sidecar_vt_core::pty::output_channel();
+    let (program, args) = waiting_child();
     let session = service
-        .open(
-            "/bin/sh",
-            &["-c".into(), "sleep 30".into()],
-            None,
-            80,
-            24,
-            tx,
-        )
+        .open(&program, &args, None, 80, 24, tx)
         .expect("PTY setup failed; real PTY errors must fail this test");
     service.close(&session).expect("close failed");
     assert!(
