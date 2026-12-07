@@ -570,7 +570,12 @@ mod tests {
         assert_eq!(written.expect("one write").expect("the write"), line.len());
         let mut output = Vec::new();
         let mut buffer = vec![0; 4096];
-        while !String::from_utf8_lossy(&output).contains("typed-input-marker\r\ntyped-input-marker")
+        // The pseudoconsole draws its screen with control sequences, so the echo of the line and the output of the
+        // command are two occurrences of the marker, with no fixed bytes between them.
+        while String::from_utf8_lossy(&output)
+            .matches("typed-input-marker")
+            .count()
+            < 2
         {
             let read =
                 tokio::time::timeout(std::time::Duration::from_secs(20), reader.read(&mut buffer))
@@ -604,7 +609,15 @@ mod tests {
         let mut command = CommandBuilder::new(command_interpreter());
         command.args(["/d", "/c", "ping -n 60 127.0.0.1 > nul"]);
         let (master, mut child, group, reader, _writer) = open(command);
-        assert!(group.active_processes().expect("the job") >= 2);
+        // The command interpreter starts ping after it joined the job, some time after its own start.
+        let start = std::time::Instant::now();
+        while group.active_processes().expect("the job") < 2 {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "ping did not start in the job"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let (_, result) =
             signal_child(child.as_ref(), ChildSignal::Kill).expect("the child is ended");
         assert_eq!(result, KillResult::Sent);

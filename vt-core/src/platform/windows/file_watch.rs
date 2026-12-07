@@ -117,6 +117,7 @@ struct Handles {
 /// when the stop event is set or when a call fails.
 fn watch_loop(
     handles: &Handles,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
     name: &OsString,
     path: &Path,
     changed: &(dyn Fn(&[Change]) + Send + Sync),
@@ -124,6 +125,7 @@ fn watch_loop(
 ) {
     let folder = HANDLE(handles.folder.as_raw_handle());
     let mut buffer = vec![0u32; BUFFER_BYTES / size_of::<u32>()];
+    let mut ready = Some(ready);
     loop {
         let mut overlapped = OVERLAPPED {
             hEvent: HANDLE(handles.completed.as_raw_handle()),
@@ -143,11 +145,19 @@ fn watch_loop(
                 None,
             )
         } {
-            failed(format!(
-                "watch {}: read the changes: {error}",
-                path.display()
-            ));
+            let error = format!("watch {}: read the changes: {error}", path.display());
+            match ready.take() {
+                // silent: watch_file holds the receiver until it took this answer, so the send does not fail; nothing is
+                // left to report when it does.
+                Some(ready) => drop(ready.send(Err(error))),
+                None => failed(error),
+            }
             return;
+        }
+        // The first read is issued: the system records the changes of the folder from now on, also between two reads.
+        if let Some(ready) = ready.take() {
+            // silent: as for the failure above.
+            drop(ready.send(Ok(())));
         }
         let events = [
             HANDLE(handles.completed.as_raw_handle()),
@@ -247,10 +257,31 @@ pub fn watch_file(
     let watched = path.to_path_buf();
     let thread_changed = Arc::clone(&changed);
     let thread_failed = Arc::clone(&failed);
+    let (ready, started) = std::sync::mpsc::channel();
     let handle = std::thread::Builder::new()
         .name("file-watch".into())
-        .spawn(move || watch_loop(&handles, &name, &watched, &*thread_changed, &*thread_failed))
+        .spawn(move || {
+            watch_loop(
+                &handles,
+                ready,
+                &name,
+                &watched,
+                &*thread_changed,
+                &*thread_failed,
+            )
+        })
         .map_err(|error| fail(format!("the watch thread: {error}")))?;
+    // The watch returns after its first read was issued, so a change right after the return is reported.
+    let first_read = started
+        .recv()
+        .map_err(|_| fail("the watch thread ended before its first read".into()))
+        .and_then(|issued| issued);
+    if let Err(error) = first_read {
+        if handle.join().is_err() {
+            return Err(fail("the thread of the watch ended with a panic".into()));
+        }
+        return Err(error);
+    }
     let stop_path = path.to_path_buf();
     Ok(Box::new(move || {
         // SAFETY: stop is an open event.
@@ -306,12 +337,11 @@ mod tests {
             &path,
             Arc::new(move |seen: &[Change]| {
                 for change in seen {
-                    sender
-                        .send((
-                            change.vnode.to_string(),
-                            change.flags.iter().map(|flag| flag.to_string()).collect(),
-                        ))
-                        .expect("the test takes the changes");
+                    // silent: a test that failed dropped its receiver, and its failure is the report.
+                    drop(sender.send((
+                        change.vnode.to_string(),
+                        change.flags.iter().map(|flag| flag.to_string()).collect(),
+                    )));
                 }
             }),
             Arc::new(move |error| failure.send(error).expect("the test takes the failures")),

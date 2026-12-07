@@ -301,12 +301,12 @@ pub fn private_temporary_file_in(
     folder: &Path,
     _access: Access,
 ) -> Result<tempfile::NamedTempFile> {
-    let path = folder.join(format!(".tmp{}", uuid::Uuid::new_v4().simple()));
+    // The path is made before the file, so a file that the open created is removed with the path when a later step fails.
+    let path = tempfile::TempPath::try_from_path(
+        folder.join(format!(".tmp{}", uuid::Uuid::new_v4().simple())),
+    )?;
     let file = open_private(&path, GENERIC_READ.0 | GENERIC_WRITE.0, CREATE_NEW)?;
-    Ok(tempfile::NamedTempFile::from_parts(
-        file,
-        tempfile::TempPath::from_path(path),
-    ))
+    Ok(tempfile::NamedTempFile::from_parts(file, path))
 }
 
 /// Opens the lock file at `path` to read and write, and creates it with the private access list when it does not exist.
