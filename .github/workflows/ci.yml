@@ -35,12 +35,22 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libfontconfig-dev fonts-dejavu-core fonts-freefont-ttf zsh locales
       # The zshrc of the system runs compinit, which asks whether to use a directory of completion functions that a group or
-      # other users can write, and the shell tests wait for a prompt; the step removes those write permissions and fails when
-      # compaudit still names a directory.
+      # other users can write or that a user other than root and the runner owns, and the shell tests wait for a prompt.
+      # compaudit names each such directory of fpath and each such parent of one, and answers 1 when it names any, which is the
+      # case of this image: the step reads the names whatever compaudit answers, prints them, gives each named directory to root
+      # when another user owns it and removes its write permissions for a group and other users, and fails when compaudit
+      # still names a directory (S331).
       - name: Secure the zsh completion directories
         if: runner.os == 'Linux'
         run: |
-          zsh -fc 'autoload -Uz compaudit; compaudit' | xargs -r sudo chmod g-w,o-w
+          insecure="$(zsh -fc 'autoload -Uz compaudit; compaudit' || true)"
+          printf 'compaudit names: %s\n' "${insecure:-nothing}"
+          printf '%s\n' "$insecure" | while IFS= read -r directory; do
+            [ -n "$directory" ] || continue
+            owner="$(stat -c %u "$directory")"
+            if [ "$owner" != 0 ] && [ "$owner" != "$(id -u)" ]; then sudo chown root "$directory"; fi
+            sudo chmod g-w,o-w "$directory"
+          done
           zsh -fc 'autoload -Uz compaudit; insecure=$(compaudit); [[ -z $insecure ]] || { print -u2 "insecure: $insecure"; exit 1 }'
       # The Makefile runs with GNU make, which the Windows runner does not bring.
       - name: Install GNU make
