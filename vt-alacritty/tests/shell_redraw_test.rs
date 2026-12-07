@@ -1,6 +1,8 @@
 // Checks that resizing a real shell input line leaves no rows of the previous width on the engine
 // screen. As the service does, the engine is resized first, then the PTY, and the output the shell
 // redraws is fed to the engine. The selector list of the engine file is used by engine_test.
+// Unix only: each test resizes a real /bin/zsh or /bin/bash prompt and the PTY tests share a flock lock, which Windows does not have (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

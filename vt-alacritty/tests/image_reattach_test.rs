@@ -3,6 +3,8 @@
 // frame with `consumed` at once and each frame request with a tick at once. Every wait ends on an output line of the sidecar and
 // counts no reads or time; the limit of .config/nextest.toml bounds a hung test, and each changed screen goes to stderr so that the
 // output of a hung test shows the screen it waited on.
+// Unix only: the shell of the session is /bin/sh and the typed line is a POSIX command, which Windows does not run (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

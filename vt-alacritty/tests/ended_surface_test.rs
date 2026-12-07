@@ -4,6 +4,8 @@
 // first cell of the screen and exits, so the session ends as the session of a tab whose program exited. The test is the host
 // of the image region: it answers each frame request with a tick and each drawn frame with `consumed`. Every wait ends on an
 // output line of the sidecar and counts no reads or time; the limit of .config/nextest.toml bounds a hung test.
+// Unix only: the program of each session is a /bin/sh script, which Windows does not run (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

@@ -2,6 +2,8 @@
 // a real shell (S226). The test is the host of the image region: it answers each drawn frame with `consumed` at once, as a host
 // copies a raster, and it holds each frame request until a step sends its tick, so the test decides where the display frames
 // of the window fall. Every wait ends on an output line of the sidecar; the limit of .config/nextest.toml bounds a hung test.
+// Unix only: the program of each session is a /bin/sh script (seq, echo, cat), which Windows does not run (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

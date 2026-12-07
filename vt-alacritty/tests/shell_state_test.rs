@@ -3,6 +3,8 @@
 // `docs/spec/cases/terminal-state/osc133.json`) is the output of a program in the session; the test reads the surface
 // events until the OSC 9 notice that the program writes after the output, then reads the state with `shell.state.read`.
 // Each wait ends on the line it awaits; the limit of .config/nextest.toml bounds a hung test.
+// Unix only: the program of the session is the sh script fixtures/programs/state-program.sh (stty, cat), made executable by its mode, which Windows does not run (S331).
+#![cfg(unix)]
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;

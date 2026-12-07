@@ -2,6 +2,9 @@
 // a real engine and a real PTY (S241-2, core F1062-4). Each request is an owned-session body (`open` with an object `session`,
 // `resize` or `end`) on the owner surface; each reply is found by its correlation identifier, and a wait ends after a timeout,
 // so a missing reply fails the assertion instead of blocking the test.
+// On Windows only the refusals that start no program run: every other test opens a session with /bin/cat, a /bin/sh script
+// or /bin/zsh, which Windows does not have, so the helpers of those tests are unused there (S331).
+#![cfg_attr(windows, allow(dead_code))]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;
@@ -225,6 +228,8 @@ fn size(width: f64, height: f64, scale: f64) -> Value {
     json!({"width": width, "height": height, "scale": scale})
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn open_answers_the_session_and_its_creation() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -248,6 +253,8 @@ async fn open_answers_the_session_and_its_creation() {
     assert!(body.get("error").is_none(), "the open was refused: {body}");
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_repeated_open_answers_the_same_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -282,6 +289,8 @@ async fn a_repeated_open_answers_the_same_session() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn resize_answers_the_size_of_the_request() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -328,6 +337,8 @@ async fn resize_refuses_an_unknown_session() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn resize_refuses_a_session_of_another_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -356,6 +367,8 @@ async fn resize_refuses_a_session_of_another_owner() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn end_answers_ended_and_a_repeated_end_answers_the_same() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -556,6 +569,8 @@ fn shell_params(script: &str) -> Value {
     json!({"program": "/bin/sh", "args": ["-c", script]})
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn attach_answers_the_session_as_attached() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -571,6 +586,8 @@ async fn attach_refuses_an_unknown_session() {
     assert_eq!(body["error"], "session missing is not open");
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn attach_shows_the_output_the_session_had_before_the_attach() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -592,6 +609,8 @@ async fn attach_shows_the_output_the_session_had_before_the_attach() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_sends_its_input_to_the_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -623,6 +642,8 @@ async fn an_attached_surface_sends_its_input_to_the_session() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn ending_the_view_detaches_and_keeps_the_session_open() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -644,6 +665,8 @@ async fn ending_the_view_detaches_and_keeps_the_session_open() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_second_attach_is_refused_while_a_view_shows_the_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -655,6 +678,8 @@ async fn a_second_attach_is_refused_while_a_view_shows_the_session() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_repeated_attach_of_the_shown_session_answers_it_as_attached() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -666,6 +691,8 @@ async fn a_repeated_attach_of_the_shown_session_answers_it_as_attached() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attach_of_another_session_is_refused_while_the_surface_shows_one() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -689,6 +716,8 @@ async fn an_attach_of_another_session_is_refused_while_the_surface_shows_one() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_end_of_the_shell_ends_the_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -718,6 +747,8 @@ async fn the_end_of_the_shell_ends_the_session() {
 /// A request that arrives after the PTY service reaped the child of a session and closed its master and writer, and before the end
 /// event of the session reaches the task of the session, finds the session ended: each answer is `session <id> is not open`, and
 /// the end event that follows still sends `session.ended`.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_request_between_the_end_of_the_program_and_its_end_event_finds_the_session_not_open() {
     let held = Arc::new(HeldEnds::default());
@@ -770,6 +801,8 @@ async fn a_request_between_the_end_of_the_program_and_its_end_event_finds_the_se
     assert_eq!(event["body"]["session"], session.as_str());
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_end_of_the_shell_sends_the_session_ended_event_to_the_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -813,6 +846,8 @@ impl Service {
     }
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_answers_the_rows_and_the_cursor_of_the_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -825,6 +860,8 @@ async fn read_answers_the_rows_and_the_cursor_of_the_session() {
     assert_eq!(body["cursor"], json!({"row": 0, "column": 5}));
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_refuses_a_session_of_another_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -836,6 +873,8 @@ async fn read_refuses_a_session_of_another_owner() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn input_writes_the_text_to_the_session_of_its_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -857,6 +896,8 @@ async fn input_writes_the_text_to_the_session_of_its_owner() {
     );
 }
 
+// Unix only: the shell of the session is /bin/zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn input_judges_the_line_as_the_input_of_a_surface() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -890,6 +931,8 @@ impl Service {
     }
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_program_that_reads_keys_at_a_main_screen_prompt_accepts_an_arrow_then_a_return() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -918,6 +961,8 @@ async fn a_program_that_reads_keys_at_a_main_screen_prompt_accepts_an_arrow_then
     );
 }
 
+// Unix only: the shell of the session is /bin/zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_command_that_runs_in_the_shell_accepts_an_arrow_then_a_return() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -947,6 +992,8 @@ async fn a_command_that_runs_in_the_shell_accepts_an_arrow_then_a_return() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_of_a_program_sends_an_arrow_then_a_return() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -974,6 +1021,8 @@ async fn an_attached_surface_of_a_program_sends_an_arrow_then_a_return() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn paste_writes_the_text_to_the_session_of_its_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -995,6 +1044,8 @@ async fn paste_writes_the_text_to_the_session_of_its_owner() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_program_state_of_an_owned_session_goes_to_its_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1035,6 +1086,8 @@ async fn the_program_state_of_an_owned_session_goes_to_its_owner() {
 
 /// The owned session reports the program state value of the one rule of its records (core docs/spec/program-state.md#value): a
 /// program that fails rests, so its error record gives idle, and records that give no state give null, which the sessions list.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_owned_session_reports_idle_for_a_failure_and_null_without_a_state() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1059,6 +1112,8 @@ async fn an_owned_session_reports_idle_for_a_failure_and_null_without_a_state() 
     assert_eq!(listed["program"], Value::Null, "{answer}");
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn sessions_lists_the_last_program_state_of_an_owned_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1080,6 +1135,8 @@ async fn sessions_lists_the_last_program_state_of_an_owned_session() {
 /// The hexadecimal bytes of the answer `ESC ] 7501 ; ? BEL` to the status query.
 const QUERY_ANSWER_HEX: &str = "1b5d373530313b3f07";
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_owned_session_answers_the_status_query_before_the_device_attributes() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1103,6 +1160,8 @@ async fn an_owned_session_answers_the_status_query_before_the_device_attributes(
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_does_not_answer_the_queries_of_the_replay() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1149,6 +1208,8 @@ impl Service {
     }
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn sessions_lists_each_open_owned_session_with_its_owner_root_creation_size_and_plugin() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1180,6 +1241,8 @@ async fn sessions_lists_each_open_owned_session_with_its_owner_root_creation_siz
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn sessions_lists_the_params_of_each_open_owned_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1234,6 +1297,8 @@ async fn sessions_refuses_a_request_without_an_identifier() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn two_service_processes_name_their_first_sessions_differently() {
     // Each registry is the state of one service process, so a session of a later process never takes the identifier of a
@@ -1295,6 +1360,8 @@ fn numbered_params() -> Value {
     shell_params("i=1; while [ $i -le 80 ]; do echo line$i; i=$((i+1)); done; exec cat")
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_with_from_and_count_answers_the_retained_rows() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1313,6 +1380,8 @@ async fn read_with_from_and_count_answers_the_retained_rows() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_refuses_an_invalid_range_with_an_explicit_error() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1363,6 +1432,8 @@ fn width_params() -> Value {
     )
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_session_resized_through_a_surface_of_another_font_reads_the_rows_that_its_program_drew()
 {
@@ -1446,6 +1517,8 @@ async fn a_session_resized_through_a_surface_of_another_font_reads_the_rows_that
 /// A surface that attaches to a session shows the screen that the engine of the session holds before the program writes
 /// again, also when the session wrote more output than the session keeps as bytes since the screen was drawn: the program
 /// draws a prompt on the alternate screen, writes more than 1 MiB of window titles, which change no cell, and draws END.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_shows_the_screen_of_the_session_before_new_output() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1477,6 +1550,8 @@ async fn an_attached_surface_shows_the_screen_of_the_session_before_new_output()
 
 /// A read without a range answers `from`, the absolute line number of its first row, so a ranged read from `from` answers
 /// the same rows.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_without_a_range_answers_the_absolute_line_of_its_first_row() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1532,6 +1607,8 @@ async fn end_shown(service: &mut Service, surface: &str, session: &str) {
 /// A surface whose owned session ended keeps its actor and the screen of the session (docs/spec/vt-core.md#ended-surface): a
 /// read answers that screen, an input is refused as the input of an ended session, the other surfaces of the connection stay,
 /// and an attach of another open session shows that session in the same surface.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_surface_whose_owned_session_ended_keeps_its_screen_and_attaches_another_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1616,6 +1693,8 @@ async fn a_surface_whose_owned_session_ended_keeps_its_screen_and_attaches_anoth
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_session_that_its_owner_ended_sends_no_session_ended_event() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1648,6 +1727,8 @@ async fn a_session_that_its_owner_ended_sends_no_session_ended_event() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_close_of_a_surface_whose_session_ended_answers_closed_without_an_error() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1686,6 +1767,8 @@ async fn the_close_of_a_surface_whose_session_ended_answers_closed_without_an_er
 // An input of a surface that shows an owned session is recorded with the surface, the terminal session that receives it, the owned
 // session and the correlation identifier of the request, and the attach of the surface is recorded with the surface and the sessions,
 // so a query names the session that each input of a view reached.
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_attach_and_each_input_of_a_surface_record_the_session_that_they_reach() {
     let folder = tempfile::tempdir().expect("create the folder of the events");
@@ -1752,6 +1835,8 @@ async fn the_attach_and_each_input_of_a_surface_record_the_session_that_they_rea
 // The host sets the drawing state of a tab after the session of the tab ended, because the layout and the drawing of a tab are
 // facts of the tab (S264): the actor of a surface whose session exited applies a drawing state as it does while the session runs,
 // and answers it with no reply (docs/spec/vt-core.md#ended-surface).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_an_error() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1827,6 +1912,8 @@ async fn a_drawing_state_of_a_surface_whose_session_exited_is_accepted_without_a
 // A surface is created by its first message, and a hidden tab sends its drawing state to a new actor before any configure
 // (S264-1): a drawing state for a surface that the connection has never seen creates the surface, is answered with no
 // reply, and leaves the other surfaces of the connection unchanged.
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_drawing_state_of_a_surface_that_was_never_seen_creates_the_surface_without_a_reply() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1881,6 +1968,8 @@ fn deferred_body(creation: &str, params: Value, env: Value) -> Value {
 
 /// A deferred open names a session and starts no process: the session is listed as deferred and not started, its read,
 /// input, paste and attach are refused until its start, and the start runs the program with the variables of the open.
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_deferred_session_starts_its_program_with_the_env_of_its_open_at_its_start() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -1989,6 +2078,8 @@ async fn a_deferred_session_starts_its_program_with_the_env_of_its_open_at_its_s
 }
 
 /// A start of a session that its open did not defer is refused, and an end before the start ends the session without a process.
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn start_refuses_a_session_that_was_not_deferred_and_end_discards_an_unstarted_one() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2093,6 +2184,8 @@ async fn an_owned_open_refuses_an_invalid_env_without_naming_its_value() {
 
 /// A deferred session that started and whose program ended leaves the tab that shows it with the last screen of the session
 /// (docs/spec/vt-core.md#ended-surface).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_tab_of_a_started_deferred_session_keeps_its_last_screen_after_the_end() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2142,6 +2235,8 @@ async fn a_tab_of_a_started_deferred_session_keeps_its_last_screen_after_the_end
 
 /// The sidecar keeps the env of an open in its memory and writes no value of it to a record, also when the policy stores every
 /// class (core docs/spec/persistent-services.md#owned-session-messages).
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn no_record_holds_a_value_of_the_env_of_an_open() {
     let folder = tempfile::tempdir().expect("create the folder of the events");
@@ -2268,6 +2363,8 @@ fn screen_events<'a>(lines: &'a [Value], session: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn watch_answers_the_session_and_the_value_it_set() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2288,6 +2385,8 @@ async fn watch_answers_the_session_and_the_value_it_set() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn watch_refuses_an_unknown_session_another_owner_and_a_value_that_is_not_boolean() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2306,6 +2405,8 @@ async fn watch_refuses_an_unknown_session_another_owner_and_a_value_that_is_not_
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_watched_session_states_each_output_to_its_owner() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2335,6 +2436,8 @@ async fn a_watched_session_states_each_output_to_its_owner() {
     );
 }
 
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_watched_session_states_the_change_of_its_grid() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2359,6 +2462,8 @@ async fn a_watched_session_states_the_change_of_its_grid() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_session_without_a_watch_states_nothing() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2387,6 +2492,8 @@ async fn a_session_without_a_watch_states_nothing() {
     );
 }
 
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_end_of_the_connection_releases_the_watch() {
     let registry = PersistentRegistry::new();
@@ -2426,6 +2533,8 @@ async fn the_end_of_the_connection_releases_the_watch() {
 // A surface that attaches to an owned session after the session reported its program state reads the records of that session
 // (core docs/spec/terminal-state.md#program-status): the replay of the screen carries no OSC 7501 record, so the read of the
 // surface answers the records of the session, not the records that the surface has seen since its attach (F1171).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_reads_the_program_status_of_its_own_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2498,6 +2607,8 @@ async fn an_attached_surface_reads_the_program_status_of_its_own_session() {
 
 // An attached surface receives the `program.status` events of the session that it shows, and only those: each program state that
 // the session reports after the attach reaches the surface of that session (core docs/spec/terminal-state.md#program-status, F1171).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn an_attached_surface_gets_the_program_status_events_of_its_own_session() {
     let mut service = start_service(PersistentRegistry::new(), "o1");
@@ -2601,6 +2712,8 @@ impl Service {
 
 /// A read gives each visible row as its cells as well, in the form of the rows of `screen.rows`, so the owner tells the dim text
 /// that a program draws on an empty input line from the text that a person typed (docs/spec/vt-core.md#owned-session-operations).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test]
 async fn read_answers_the_cells_of_each_row_with_their_style() {
     let mut service = start_service(PersistentRegistry::new(), "o1");

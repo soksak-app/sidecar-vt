@@ -7,7 +7,9 @@
 #![allow(dead_code)]
 
 use soksak_sidecar_vt_core::protocol::{OutputLine, OutputWriter};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+#[cfg(unix)]
+use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::{AsyncWrite, AsyncWriteExt, DuplexStream};
 
 /// The output of the serve loop and the pipe from which the test reads its lines.
 pub fn pair(capacity: usize) -> (HostOutput<DuplexStream>, DuplexStream) {
@@ -47,9 +49,13 @@ fn refused(reason: String) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, reason)
 }
 
-/// Only Linux sends a memfd with an image envelope.
+/// Only Linux sends a memfd with an image envelope. The descriptor is the type of the platform, which has no value on
+/// Windows (S331).
 #[cfg(not(target_os = "linux"))]
-fn check_memfd(text: &str, _descriptor: std::os::fd::OwnedFd) -> std::io::Result<()> {
+fn check_memfd(
+    text: &str,
+    _descriptor: soksak_sidecar_vt_core::platform::Descriptor,
+) -> std::io::Result<()> {
     Err(refused(format!("a memfd token outside Linux: {text}")))
 }
 
@@ -89,15 +95,18 @@ fn check_memfd(text: &str, descriptor: std::os::fd::OwnedFd) -> std::io::Result<
 /// ends with the bytes of a message that carries descriptors, so a read can return fewer bytes than the socket holds; the
 /// reader of tokio takes such a read for a drained socket and waits for the next readiness, which the service may never
 /// cause (docs/spec/vt-core.md#linux-platform). This reader waits for readiness only after a read that would block.
+/// Windows has no Unix socket: its service listens on a named pipe, whose lines carry no descriptor (S331).
+#[cfg(unix)]
 pub struct SocketLines(pub tokio::net::unix::OwnedReadHalf);
 
 /// The flags of each `recvmsg`: Linux marks a received descriptor close-on-exec as it arrives; macOS has no such flag and
 /// sends no descriptor with a line, and the reader closes a received descriptor at once on both.
 #[cfg(target_os = "linux")]
 const RECEIVE_FLAGS: nix::sys::socket::MsgFlags = nix::sys::socket::MsgFlags::MSG_CMSG_CLOEXEC;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 const RECEIVE_FLAGS: nix::sys::socket::MsgFlags = nix::sys::socket::MsgFlags::empty();
 
+#[cfg(unix)]
 impl AsyncRead for SocketLines {
     fn poll_read(
         self: std::pin::Pin<&mut Self>,

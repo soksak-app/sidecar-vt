@@ -6,6 +6,8 @@
 // host sent them for a tab under a shown overlay at a reload of its window: the hidden drawing state, the detach of the image of
 // the ended view, the hidden drawing state of the new view and the open of the new page. Every wait ends on an output line of
 // the sidecar and counts no reads or time; the limit of .config/nextest.toml bounds a hung test.
+// Unix only: the program of the session is a /bin/sh script, which Windows does not run (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

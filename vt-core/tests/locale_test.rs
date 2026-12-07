@@ -7,12 +7,19 @@ mod events_test;
 
 use std::ffi::OsStr;
 
+#[cfg(unix)]
 use soksak_sidecar_vt_core::DaemonEvent;
 use soksak_sidecar_vt_core::locale::{ShellLocale, shell_locale};
-use soksak_sidecar_vt_core::platform::locale::{UTF8_CTYPE, installed};
+#[cfg(unix)]
+use soksak_sidecar_vt_core::platform::locale::UTF8_CTYPE;
+use soksak_sidecar_vt_core::platform::locale::installed;
+#[cfg(unix)]
 use soksak_sidecar_vt_core::pty::PtyService;
+#[cfg(unix)]
 use tokio::time::{Duration, timeout};
 
+// Unix only: the child is zsh and reads the locale with the locale program, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shell_without_locale_variables_runs_in_a_utf8_locale() {
     let service = PtyService::new(events_test::TestEvents::new().handle()).with_environment(
@@ -122,10 +129,20 @@ fn a_macos_locale_without_a_language_or_region_sets_lc_ctype() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_c_library_knows_installed_locales_only() {
     assert!(installed(UTF8_CTYPE));
     assert!(installed("en_US.UTF-8"));
     assert!(!installed("xx_XX.UTF-8"));
     assert!(!installed("en_US.UTF-8\0"));
+}
+
+// Windows knows a locale when EnumSystemLocalesEx lists its <language>-<region>; C.UTF-8 is the character type of the C
+// library, which Windows does not list, and the name is not passed to a C library there (S331).
+#[cfg(windows)]
+#[test]
+fn the_system_knows_installed_locales_only() {
+    assert!(installed("en_US.UTF-8"));
+    assert!(!installed("xx_XX.UTF-8"));
 }

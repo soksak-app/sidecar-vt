@@ -243,13 +243,32 @@ fn the_first_line_opens_the_file_with_the_schema_the_pid_the_role_and_the_boot()
 
 #[test]
 fn the_folder_is_private_and_the_file_is_private() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = directory("modes");
     let log = EventLog::start(options(&dir)).unwrap();
     log.flush().unwrap();
-    let folder = std::fs::metadata(&*dir).unwrap().permissions().mode() & 0o777;
-    let file = std::fs::metadata(log.path()).unwrap().permissions().mode() & 0o777;
-    assert_eq!((folder, file), (0o700, 0o600));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::fs::metadata(&*dir).unwrap().permissions().mode() & 0o777;
+        let file = std::fs::metadata(log.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!((folder, file), (0o700, 0o600));
+    }
+    // Windows has no mode bits: a private folder and file have the protected access list that allows the user of the
+    // process alone, which the platform module reads (S331).
+    #[cfg(windows)]
+    {
+        use soksak_sidecar_vt_core::platform::files::{
+            Access, has_access, private_directory_fault,
+        };
+        let folder = std::fs::metadata(&*dir).unwrap();
+        assert_eq!(private_directory_fault(&dir, &folder), None);
+        let file = std::fs::metadata(log.path()).unwrap();
+        assert!(
+            has_access(log.path(), &file, Access::Private),
+            "the event file {} has the private access list",
+            log.path().display()
+        );
+    }
 }
 
 #[test]

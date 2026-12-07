@@ -1,5 +1,9 @@
 //! Checks that a persistent service leaves no socket folder when it ends, and that the next service removes the socket folder
 //! of a service that was killed.
+//!
+//! On Windows the endpoint of a service is a named pipe, which has no folder and ends with its process, and a test cannot send
+//! a stop request to a child process outside its console, so the checks of the socket folder after SIGTERM and after a kill
+//! are Unix only, and a service that runs at the end of a check is killed there (S331).
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -29,12 +33,7 @@ impl Drop for Service {
         match self.child.try_wait() {
             Ok(Some(_)) => {}
             Ok(None) => {
-                // SAFETY: the check asks the child process it started to end.
-                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-                if wait_within(&mut self.child, STALL).is_none() {
-                    eprintln!(
-                        "error: the service {pid} did not end within {STALL:?} of SIGTERM; it is killed"
-                    );
+                if !ended_on_request(&mut self.child) {
                     killed = true;
                     if let Err(error) = self
                         .child
@@ -75,6 +74,27 @@ impl Drop for Service {
     }
 }
 
+/// Asks the service `child` to end with SIGTERM and waits for its end within `STALL`; false, with a message, when it did
+/// not end.
+#[cfg(unix)]
+fn ended_on_request(child: &mut Child) -> bool {
+    let pid = child.id();
+    // SAFETY: the check asks the child process it started to end.
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    let ended = wait_within(child, STALL).is_some();
+    if !ended {
+        eprintln!("error: the service {pid} did not end within {STALL:?} of SIGTERM; it is killed");
+    }
+    ended
+}
+
+/// Windows has no stop request that a check can send to a child process outside its console, so a service that runs at
+/// the end of its check is killed (S331).
+#[cfg(windows)]
+fn ended_on_request(_child: &mut Child) -> bool {
+    false
+}
+
 /// Waits for `child` to end within `limit` and returns its status, or None when it did not end. The standard library offers
 /// no wait with a bound, so the wait checks `try_wait` every 10 ms.
 fn wait_within(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
@@ -110,6 +130,7 @@ impl Drop for Directory {
 }
 
 /// Starts a service in `service_dir` and returns it with the socket path of its ready line.
+#[cfg(unix)]
 fn start(service_dir: &Path) -> (Service, PathBuf) {
     start_with_logs(service_dir, &service_dir.join("logs"))
 }
@@ -159,9 +180,12 @@ fn start_with_logs_and_display_name(
         .expect("read the ready line");
     assert!(!line.is_empty(), "the service printed no ready line");
     let endpoint: serde_json::Value = serde_json::from_str(&line).expect("ready endpoint");
-    let socket = PathBuf::from(endpoint["socket"].as_str().expect("socket path"));
-    service.socket_dir = socket.parent().map(Path::to_path_buf);
-    (service, socket)
+    let socket = endpoint["socket"].as_str().expect("socket path");
+    // The folder of the socket that the service creates and removes; a pipe of Windows has none.
+    service.socket_dir =
+        soksak_sidecar_vt_core::platform::service_transport::previous_folder(socket)
+            .expect("the endpoint of the service");
+    (service, PathBuf::from(socket))
 }
 
 /// Returns the LaunchServices label of `pid`, or None while LaunchServices has no entry for it.
@@ -295,6 +319,7 @@ fn startup_uses_embedded_identity_before_argument_validation() {
 }
 
 /// Waits for the service to end within `STALL`.
+#[cfg(unix)]
 fn wait(service: &mut Service) -> ExitStatus {
     wait_within(&mut service.child, STALL).expect("the service did not end")
 }
@@ -307,11 +332,8 @@ fn service_directory_name() -> PathBuf {
 fn service_dir() -> Directory {
     let directory = service_directory_name();
     std::fs::create_dir_all(&directory).expect("create the service directory");
-    std::fs::set_permissions(
-        &directory,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .expect("secure the service directory");
+    soksak_sidecar_vt_core::platform::files::make_private_directory(&directory)
+        .expect("secure the service directory");
     Directory(directory)
 }
 
@@ -327,6 +349,8 @@ fn uuid() -> String {
     format!("{time}-{next}")
 }
 
+// Unix only: the stop request is SIGTERM, and a pipe of Windows has no folder (S331).
+#[cfg(unix)]
 #[test]
 fn a_terminated_service_removes_its_socket_directory() {
     let directory = service_dir();
@@ -359,6 +383,8 @@ fn a_terminated_service_removes_its_socket_directory() {
     );
 }
 
+// Unix only: a pipe of Windows has no folder that a killed service leaves (S331).
+#[cfg(unix)]
 #[test]
 fn a_new_service_removes_the_socket_directory_of_a_killed_one() {
     let directory = service_dir();
@@ -429,16 +455,18 @@ fn stop_reason(logs: &Path) -> String {
 fn a_service_ends_when_its_folder_is_removed() {
     let directory = service_dir();
     let logs = service_dir_with_policy();
-    let (mut service, socket) = start_with_logs(&directory.0, &logs.0.join("logs"));
-    let socket_dir = socket.parent().expect("socket directory").to_path_buf();
+    let (mut service, _) = start_with_logs(&directory.0, &logs.0.join("logs"));
+    let socket_dir = service.socket_dir.clone();
     std::fs::remove_dir_all(&directory.0).expect("remove the service folder");
     let status = ended_by_itself(&mut service);
     assert!(status.success(), "{status:?}");
-    assert!(
-        !socket_dir.exists(),
-        "the service left {}",
-        socket_dir.display()
-    );
+    if let Some(socket_dir) = &socket_dir {
+        assert!(
+            !socket_dir.exists(),
+            "the service left {}",
+            socket_dir.display()
+        );
+    }
     let reason = stop_reason(&logs.0.join("logs"));
     assert!(
         reason == "folder-removed" || reason == "endpoint-removed",
@@ -450,16 +478,18 @@ fn a_service_ends_when_its_folder_is_removed() {
 fn a_service_ends_when_its_endpoint_is_removed() {
     let directory = service_dir();
     let logs = service_dir_with_policy();
-    let (mut service, socket) = start_with_logs(&directory.0, &logs.0.join("logs"));
-    let socket_dir = socket.parent().expect("socket directory").to_path_buf();
+    let (mut service, _) = start_with_logs(&directory.0, &logs.0.join("logs"));
+    let socket_dir = service.socket_dir.clone();
     std::fs::remove_file(directory.0.join("endpoint.json")).expect("remove the endpoint");
     let status = ended_by_itself(&mut service);
     assert!(status.success(), "{status:?}");
-    assert!(
-        !socket_dir.exists(),
-        "the service left {}",
-        socket_dir.display()
-    );
+    if let Some(socket_dir) = &socket_dir {
+        assert!(
+            !socket_dir.exists(),
+            "the service left {}",
+            socket_dir.display()
+        );
+    }
     assert_eq!(stop_reason(&logs.0.join("logs")), "endpoint-removed");
 }
 
@@ -467,8 +497,8 @@ fn a_service_ends_when_its_endpoint_is_removed() {
 fn a_service_ends_when_another_endpoint_replaces_its_own_and_keeps_that_endpoint() {
     let directory = service_dir();
     let logs = service_dir_with_policy();
-    let (mut service, socket) = start_with_logs(&directory.0, &logs.0.join("logs"));
-    let socket_dir = socket.parent().expect("socket directory").to_path_buf();
+    let (mut service, _) = start_with_logs(&directory.0, &logs.0.join("logs"));
+    let socket_dir = service.socket_dir.clone();
     // Another service publishes its endpoint by a rename, as the service does.
     let foreign = serde_json::json!({
         "protocol": 1,
@@ -482,11 +512,13 @@ fn a_service_ends_when_another_endpoint_replaces_its_own_and_keeps_that_endpoint
         .expect("publish the foreign endpoint");
     let status = ended_by_itself(&mut service);
     assert!(status.success(), "{status:?}");
-    assert!(
-        !socket_dir.exists(),
-        "the service left {}",
-        socket_dir.display()
-    );
+    if let Some(socket_dir) = &socket_dir {
+        assert!(
+            !socket_dir.exists(),
+            "the service left {}",
+            socket_dir.display()
+        );
+    }
     assert_eq!(stop_reason(&logs.0.join("logs")), "endpoint-replaced");
     let kept: serde_json::Value = serde_json::from_slice(
         &std::fs::read(directory.0.join("endpoint.json")).expect("the foreign endpoint remains"),

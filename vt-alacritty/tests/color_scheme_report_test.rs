@@ -1,6 +1,8 @@
 // The color scheme notification of DEC private mode 2031 (docs/spec/terminal-protocols.md#vendor-contracts) through the
 // service with the real engine and a real PTY: a program sets the mode, the page changes the theme, and the program that
 // reads the report asks OSC 11 again and receives the new background.
+// Unix only: the program of the session is the sh script fixtures/programs/scheme-program.sh, made executable by its mode, which Windows does not run (S331).
+#![cfg(unix)]
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;

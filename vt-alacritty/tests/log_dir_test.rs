@@ -1,4 +1,9 @@
 //! The service takes the directory of its event files from `--log-dir` and refuses to start without it.
+//!
+//! A client reaches the service through the endpoint of its ready line: a Unix socket on macOS and Linux, and on Windows the
+//! named pipe of the service, which a client opens as a file. Windows ends a service at console control events, which a test
+//! cannot send to a child process outside its console, so there a client asks the stop with `shutdown`; the checks of SIGTERM
+//! and SIGINT and the check of a leftover process by its id (`kill` with signal 0) are Unix only (S331).
 
 use std::io::{BufRead, BufReader, Write};
 use std::ops::Deref;
@@ -10,6 +15,7 @@ use std::time::Duration;
 const STALL: Duration = Duration::from_secs(60);
 
 /// The limit within which a service ends after SIGTERM before the check ends it with SIGKILL.
+#[cfg(unix)]
 const END: Duration = Duration::from_secs(10);
 
 /// A folder that a check created. Its drop removes the folder and reports a removal that fails, and it fails the check
@@ -104,6 +110,101 @@ fn reaped_within(child: &mut Child, limit: Duration) -> Option<std::process::Exi
     }
 }
 
+/// Asks the service `child` to end with SIGTERM and waits for its end within `END`; false, with a message, when it did not
+/// end.
+#[cfg(unix)]
+fn ended_on_request(child: &mut Child) -> bool {
+    let pid = child.id();
+    // SAFETY: the check asks the child process it started to end.
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    let ended = reaped_within(child, END).is_some();
+    if !ended {
+        eprintln!("error: the service {pid} did not end within {END:?} of SIGTERM; it is killed");
+    }
+    ended
+}
+
+/// Windows has no stop request that a check can send to a child process outside its console, so a service that runs at
+/// the end of its check is killed (S331).
+#[cfg(windows)]
+fn ended_on_request(_child: &mut Child) -> bool {
+    false
+}
+
+/// The connection of a client to the endpoint of a service: a Unix socket, or on Windows the named pipe of the service,
+/// which a client opens as a file (S331).
+#[cfg(unix)]
+type Client = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Client = std::fs::File;
+
+/// Opens a connection to the endpoint `socket` of a ready line.
+#[cfg(unix)]
+fn open_client(socket: &str) -> Client {
+    Client::connect(socket).expect("connect to the service")
+}
+
+/// Opens a connection to the pipe `socket` of a ready line. Every instance of the pipe can be taken for the moment between
+/// the connection of a client and the next instance that the service creates, which Windows answers with ERROR_PIPE_BUSY,
+/// so the open is repeated until the limit of a stalled check.
+#[cfg(windows)]
+fn open_client(socket: &str) -> Client {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let deadline = std::time::Instant::now() + STALL;
+    loop {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(socket)
+        {
+            Ok(client) => return client,
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("connect to the service {socket}: {error}"),
+        }
+    }
+}
+
+/// The reason that the event `sidecar.vt.session_stop` of a stop that `request_stop` asked for names.
+#[cfg(unix)]
+const STOP_REASON: &str = "SIGTERM";
+#[cfg(windows)]
+const STOP_REASON: &str = "shutdown";
+
+/// Asks the service of `ready` to stop: SIGTERM on Unix.
+#[cfg(unix)]
+fn request_stop(service: &Service, _ready: &str) {
+    // SAFETY: the test asks the child process it started to end.
+    assert_eq!(unsafe { libc::kill(service.id() as i32, libc::SIGTERM) }, 0);
+}
+
+/// Asks the service of `ready` to stop: on Windows a client sends `shutdown` and leaves, and a service without clients
+/// stops (S331).
+#[cfg(windows)]
+fn request_stop(_service: &Service, ready: &str) {
+    let mut client = connect(ready, "stop-request");
+    shutdown(&mut client);
+}
+
+/// Sends `shutdown` on `client` and asserts that the service accepts it.
+fn shutdown(client: &mut Client) {
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({"operation": "shutdown", "request": "r1"})
+    )
+    .expect("send the shutdown request");
+    let mut reply = String::new();
+    BufReader::new(&*client)
+        .read_line(&mut reply)
+        .expect("read the shutdown reply");
+    assert!(reply.contains("\"ok\":true"), "{reply}");
+}
+
 impl Drop for Service {
     fn drop(&mut self) {
         let pid = self.id();
@@ -112,12 +213,7 @@ impl Drop for Service {
         match self.child.try_wait() {
             Ok(Some(_)) => {}
             Ok(None) => {
-                // SAFETY: the check asks the child process it started to end.
-                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-                if reaped_within(&mut self.child, END).is_none() {
-                    eprintln!(
-                        "error: the service {pid} did not end within {END:?} of SIGTERM; it is killed"
-                    );
+                if !ended_on_request(&mut self.child) {
                     killed = true;
                     if let Err(error) = self
                         .child
@@ -190,9 +286,8 @@ fn start_record(stderr: &str) -> time::OffsetDateTime {
 #[test]
 fn a_service_starts_with_its_own_record() {
     let root = directory("start-record");
-    let (mut service, _ready) = start(&root);
-    // SAFETY: the test asks the child process it started to end.
-    assert_eq!(unsafe { libc::kill(service.id() as i32, libc::SIGTERM) }, 0);
+    let (mut service, ready) = start(&root);
+    request_stop(&service, &ready);
     let output = service.wait_within(STALL);
     assert!(output.status.success(), "{:?}", output.status);
     let at = start_record(&String::from_utf8_lossy(&output.stderr));
@@ -251,8 +346,7 @@ fn a_service_with_log_dir_writes_log_open_and_flushes_it_when_it_ends() {
     let (mut service, ready) = start(&root);
     let pid = service.id();
     // A client with a wrong token is an error record, and the standard error stays empty.
-    let mut rejected = std::os::unix::net::UnixStream::connect(endpoint_socket(&ready))
-        .expect("connect to the service");
+    let mut rejected = open_client(&endpoint_socket(&ready));
     writeln!(
         rejected,
         "{}",
@@ -266,8 +360,7 @@ fn a_service_with_log_dir_writes_log_open_and_flushes_it_when_it_ends() {
     assert!(rejection.contains("\"ok\":false"), "{rejection}");
     // A client that authenticates is the event `client_connect` with its owner.
     let endpoint: serde_json::Value = serde_json::from_str(&ready).expect("ready endpoint");
-    let mut client = std::os::unix::net::UnixStream::connect(endpoint["socket"].as_str().unwrap())
-        .expect("connect to the service");
+    let mut client = open_client(endpoint["socket"].as_str().unwrap());
     writeln!(
         client,
         "{}",
@@ -279,8 +372,10 @@ fn a_service_with_log_dir_writes_log_open_and_flushes_it_when_it_ends() {
         .read_line(&mut reply)
         .expect("read the hello reply");
     assert!(reply.contains("\"ok\":true"), "{reply}");
-    // SAFETY: the test asks the child process it started to end.
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGTERM) }, 0);
+    // A service stopped by `shutdown` waits until no client remains, so the clients leave first.
+    drop(rejected);
+    drop(client);
+    request_stop(&service, &ready);
     let output = service.wait_within(STALL);
     let status = output.status;
     // The start record is the only line of the standard error of a clean run.
@@ -339,7 +434,7 @@ fn a_service_with_log_dir_writes_log_open_and_flushes_it_when_it_ends() {
         .position(|name| *name == "sidecar.vt.session_end")
         .expect("the service records its end");
     assert!(stop < end, "{names:?}");
-    assert_eq!(events[stop]["fields"]["reason"], "SIGTERM");
+    assert_eq!(events[stop]["fields"]["reason"], STOP_REASON);
     assert_eq!(events[end]["fields"]["ok"], true);
 }
 
@@ -366,17 +461,18 @@ fn start(root: &std::path::Path) -> (Service, String) {
         .read_line(&mut ready)
         .expect("read the ready line");
     assert!(ready.contains("\"socket\""), "no ready line: {ready:?}");
-    let endpoint: serde_json::Value = serde_json::from_str(&ready).expect("ready endpoint");
-    let socket = std::path::PathBuf::from(endpoint["socket"].as_str().expect("socket path"));
-    service.socket_dir = socket.parent().map(std::path::Path::to_path_buf);
+    // The folder of the socket that the service creates and removes; a pipe of Windows has none.
+    service.socket_dir = soksak_sidecar_vt_core::platform::service_transport::previous_folder(
+        &endpoint_socket(&ready),
+    )
+    .expect("the endpoint of the service");
     (service, ready)
 }
 
 /// Connects a client that authenticates as `owner`.
-fn connect(ready: &str, owner: &str) -> std::os::unix::net::UnixStream {
+fn connect(ready: &str, owner: &str) -> Client {
     let endpoint: serde_json::Value = serde_json::from_str(ready).expect("ready endpoint");
-    let mut client = std::os::unix::net::UnixStream::connect(endpoint["socket"].as_str().unwrap())
-        .expect("connect to the service");
+    let mut client = open_client(endpoint["socket"].as_str().unwrap());
     writeln!(
         client,
         "{}",
@@ -405,6 +501,8 @@ fn events_of(root: &std::path::Path) -> Vec<serde_json::Value> {
 // setup, before the ready line, is held and ends the service through its cleanup:
 // the service records its stop and its end, removes the endpoint and the socket folder and exits with success. The default
 // action of SIGTERM would end the process with the signal and skip all of it.
+// Unix only: the stop request is SIGTERM (S331).
+#[cfg(unix)]
 #[test]
 fn a_service_stopped_during_its_setup_ends_through_its_cleanup() {
     let root = directory("setup-sigterm");
@@ -466,6 +564,8 @@ fn a_service_stopped_during_its_setup_ends_through_its_cleanup() {
     assert_eq!(events[end]["fields"]["ok"], true);
 }
 
+// Unix only: the stop request is SIGINT (S331).
+#[cfg(unix)]
 #[test]
 fn a_service_stopped_by_sigint_records_the_signal() {
     let root = directory("sigint");
@@ -490,17 +590,7 @@ fn a_client_that_disconnects_and_a_shutdown_are_events() {
     let root = directory("shutdown");
     let (mut service, ready) = start(&root);
     let mut client = connect(&ready, "owner-z");
-    writeln!(
-        client,
-        "{}",
-        serde_json::json!({"operation": "shutdown", "request": "r1"})
-    )
-    .expect("send the shutdown request");
-    let mut reply = String::new();
-    BufReader::new(&client)
-        .read_line(&mut reply)
-        .expect("read the shutdown reply");
-    assert!(reply.contains("\"ok\":true"), "{reply}");
+    shutdown(&mut client);
     let output = service.wait_within(STALL);
     assert!(output.status.success(), "{:?}", output.status);
     let events = events_of(&root);
@@ -533,12 +623,15 @@ fn endpoint_socket(ready: &str) -> String {
 }
 
 /// Whether the process `pid` exists, a zombie included.
+#[cfg(unix)]
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 checks that the process exists and sends nothing.
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
 // A check that fails after it started the service ends that service and removes its folder.
+// Unix only: the check finds a leftover process by its id with `kill` and signal 0 (S331).
+#[cfg(unix)]
 #[test]
 fn a_failed_check_ends_its_service_and_removes_its_folder() {
     let root = directory("failed");

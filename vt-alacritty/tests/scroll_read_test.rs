@@ -2,6 +2,8 @@
 // real program (S208-3, core F899-8.7). The test is the host of the image region: it answers each frame request of the surface
 // with the tick of the next display frame, and it holds the ticks when a check needs the read to wait. Every wait ends on an
 // output line of the sidecar.
+// Unix only: each session runs /bin/sh with less, stty, printf, seq and cat, which Windows does not have (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

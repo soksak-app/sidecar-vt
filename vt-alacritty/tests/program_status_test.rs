@@ -8,6 +8,7 @@
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[cfg(unix)]
 #[path = "../../vt-core/tests/support/host_output_test.rs"]
 mod host_output;
 
@@ -211,6 +212,9 @@ fn the_status_query_is_answered_before_the_device_attributes() {
     );
 }
 
+// Unix only: the program of the session is the sh script fixtures/programs/status-program.sh (stty, printf), made executable
+// by its mode, which Windows does not run (S331).
+#[cfg(unix)]
 mod session {
     //! A real program in a real PTY through the service: it asks the status query and reports the answer in its title,
     //! rings the bell, writes a progress report and an OSC 9 notification, reports a `blocked` record and waits for the

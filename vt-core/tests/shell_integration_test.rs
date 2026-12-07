@@ -36,20 +36,25 @@ fn sessions_that_start_together_each_install_the_shell_integration() {
 
 // The browser folder (docs/spec/vt-core.md, browser): the install writes `soksak-browser` and `open` as executables of the account
 // into `browser/` of the integration folder. Their behaviour is run with /bin/sh on copies whose system opener is a script that logs its calls,
-// so no test starts the opener of the system.
+// so no test starts the opener of the system. The scripts are sh, bash and zsh, which Windows does not run, so their tests run
+// on Unix (S331); the access of the installed files has a form of each platform.
 
-use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
+#[cfg(unix)]
 const SYSTEM_OPEN: &str = "/usr/bin/open";
 
 /// A folder with the two scripts of an install, the system opener replaced by `system-open` of the folder, a logging `sok` in `bin/`,
 /// and the log of both.
+#[cfg(unix)]
 struct Scripts {
     folder: tempfile::TempDir,
 }
 
+#[cfg(unix)]
 impl Scripts {
     fn new() -> Self {
         let temporary = tempfile::tempdir().unwrap();
@@ -125,11 +130,24 @@ fn the_install_writes_the_browser_scripts_as_executables_of_the_account() {
     let temporary = tempfile::tempdir().unwrap();
     let root = install_in(temporary.path()).expect("install the integration");
     for name in ["soksak-browser", "open"] {
-        let metadata = std::fs::metadata(root.join("browser").join(name)).unwrap();
-        assert_eq!(metadata.permissions().mode() & 0o777, 0o700, "{name}");
+        let path = root.join("browser").join(name);
+        let metadata = std::fs::metadata(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o700, "{name}");
+        }
+        // Windows has no mode bits: an executable of the account has the private access list (S331).
+        #[cfg(windows)]
+        {
+            use soksak_sidecar_vt_core::platform::files::{Access, has_access};
+            assert!(has_access(&path, &metadata, Access::Executable), "{name}");
+        }
     }
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn an_address_opens_through_sok_open_and_nothing_else_opens() {
     let scripts = Scripts::new();
@@ -143,6 +161,8 @@ fn an_address_opens_through_sok_open_and_nothing_else_opens() {
     );
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn a_usage_error_of_sok_open_ends_with_its_status_and_opens_nothing() {
     let scripts = Scripts::new();
@@ -151,6 +171,8 @@ fn a_usage_error_of_sok_open_ends_with_its_status_and_opens_nothing() {
     assert_eq!(log, vec!["sok [open] [http://127.0.0.1:9/x]".to_string()]);
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn a_failed_sok_open_and_a_missing_sok_open_the_address_in_the_system_browser() {
     let scripts = Scripts::new();
@@ -176,6 +198,8 @@ fn a_failed_sok_open_and_a_missing_sok_open_the_address_in_the_system_browser() 
     assert_eq!(log, vec!["system-open [https://example.com/]".to_string()]);
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn every_other_call_goes_to_the_system_opener_unchanged() {
     let scripts = Scripts::new();
@@ -198,6 +222,8 @@ fn every_other_call_goes_to_the_system_opener_unchanged() {
     }
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn the_open_of_one_address_goes_to_the_browser_script() {
     let scripts = Scripts::new();
@@ -208,6 +234,8 @@ fn the_open_of_one_address_goes_to_the_browser_script() {
 
 /// The startup files of a shell put their own folders first on PATH, so the integration puts the browser folder first again at the
 /// first prompt, and changes nothing without it.
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn the_first_prompt_of_bash_puts_the_browser_folder_first_on_path() {
     let temporary = tempfile::tempdir().unwrap();
@@ -233,6 +261,8 @@ fn the_first_prompt_of_bash_puts_the_browser_folder_first_on_path() {
     }
 }
 
+// Unix only: the test runs the scripts with sh, bash or zsh, which Windows does not have (S331).
+#[cfg(unix)]
 #[test]
 fn the_first_prompt_of_zsh_puts_the_browser_folder_first_on_path() {
     if !Path::new("/bin/zsh").exists() {

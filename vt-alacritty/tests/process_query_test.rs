@@ -2,19 +2,32 @@
 // a session of a surface started answers with its surface and its start time, a process that no surface started answers with
 // the surface null, and a process of a session answers null after its surface closed and the process was reaped.
 // Each wait ends on the line it awaits; the limit of .config/nextest.toml bounds a hung test.
+// The query test is Unix only: the program of its session is the sh script fixtures/programs/session-program.sh, made
+// executable by its mode, which Windows does not run (S331). The bound of a wait runs on every platform.
+#[cfg(unix)]
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[cfg(unix)]
 #[path = "../../vt-core/tests/support/host_output_test.rs"]
 mod host_output;
 
+#[cfg(unix)]
 use engine::AlacrittyEngine;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
 use soksak_sidecar_vt_core::events::{EventLog, Options};
+#[cfg(unix)]
 use soksak_sidecar_vt_core::protocol::{Engine, make_default_session_port_factory, serve};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+#[cfg(unix)]
+use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 
 /// The number of lines a wait reads before it fails. A wait that reads this many lines without its line has failed.
 const LINE_LIMIT: usize = 200;
@@ -31,6 +44,7 @@ const START_PRECISION_MS: u64 = 1010;
 const LINE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The milliseconds since the Unix epoch now.
+#[cfg(unix)]
 fn now_ms() -> u64 {
     let elapsed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -67,6 +81,7 @@ where
 /// The query is followed by a close of a surface that no session holds, whose reply the service sends after every reply
 /// to an earlier line of the connection. Reading ends on that reply, so a missing answer fails the assertion instead of
 /// blocking the test.
+#[cfg(unix)]
 async fn process_answer<W, R>(
     to_serve: &mut W,
     lines: &mut Lines<BufReader<R>>,
@@ -111,6 +126,8 @@ where
     }
 }
 
+// Unix only: the session program is a sh script (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_process_query_names_the_surface_and_start_time_of_a_session_process_and_null_after_its_exit()
  {

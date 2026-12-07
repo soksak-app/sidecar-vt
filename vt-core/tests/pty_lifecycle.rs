@@ -1,12 +1,17 @@
+// The life of real PTY sessions. Most children of these tests are sh scripts that use stty, printf and cat, which Windows
+// does not have, so those tests run on Unix; a test whose child only has to wait runs on Windows with the command
+// interpreter (S331).
 use std::fs::OpenOptions;
 #[path = "support/events_test.rs"]
 mod events_test;
 
-use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::sync::Arc;
 
 use soksak_sidecar_vt_core::pty::PtyService;
+#[cfg(unix)]
 use soksak_sidecar_vt_core::{DaemonEvent, LocalSessionPort, SessionPort, ShellRequest};
+#[cfg(unix)]
 use tokio::time::{Duration, timeout};
 
 /// Runs the tests that use a real PTY one at a time. Each test has its own runtime, so this is an
@@ -26,11 +31,23 @@ fn native_pty_test_lock() -> std::fs::File {
         .write(true)
         .open(path)
         .expect("PTY test lock file must open");
-    nix::fcntl::flock(file.as_raw_fd(), nix::fcntl::FlockArg::LockExclusive)
-        .expect("PTY test lock must acquire");
+    file.lock().expect("PTY test lock must acquire");
     file
 }
 
+/// A child that waits until its session ends: sh that sleeps on Unix, and on Windows the command interpreter, which waits
+/// for a command (S331).
+fn waiting_child() -> (String, Vec<String>) {
+    if cfg!(windows) {
+        let interpreter = std::env::var("ComSpec").expect("ComSpec names the command interpreter");
+        (interpreter, Vec::new())
+    } else {
+        ("/bin/sh".to_string(), vec!["-c".into(), "sleep 30".into()])
+    }
+}
+
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_sessions_are_independent_and_close_removes_session() {
     let _test_lock = lifecycle_test_lock().await;
@@ -92,6 +109,8 @@ async fn real_sessions_are_independent_and_close_removes_session() {
     );
 }
 
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repeated_short_lived_sessions_close_without_process_group_races() {
     let _test_lock = lifecycle_test_lock().await;
@@ -274,15 +293,9 @@ async fn pty_measurement_is_not_implemented_on_linux() {
     let _native_test_lock = native_pty_test_lock();
     let service = PtyService::new(events_test::TestEvents::new().handle());
     let (tx, _rx) = soksak_sidecar_vt_core::pty::output_channel();
+    let (program, args) = waiting_child();
     let session = service
-        .open(
-            "/bin/sh",
-            &["-c".into(), "sleep 30".into()],
-            None,
-            80,
-            24,
-            tx,
-        )
+        .open(&program, &args, None, 80, 24, tx)
         .expect("PTY setup failed; real PTY errors must fail this test");
     assert_eq!(
         service
@@ -326,6 +339,8 @@ async fn pty_measurement_rejects_unknown_and_closed_sessions() {
 // that prints only known bytes makes the counter reach exactly that number. This verifies the
 // diagnostic question of whether child output followed a mouse-up. stty -opost disables output
 // post-processing, so the bytes that the reader reads match the bytes that the child wrote exactly.
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn written_output_counts_exact_child_output_bytes() {
     let _test_lock = lifecycle_test_lock().await;
@@ -384,6 +399,8 @@ async fn written_output_counts_exact_child_output_bytes() {
 // path. It writes only after READY, so stty -echo is already applied, and stty -opost disables
 // output post-processing (such as converting \n to \r\n), so the returned bytes are exactly what
 // cat read, with no echo or conversion.
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn child_reads_exact_bytes_written_through_the_production_path() {
     let _test_lock = lifecycle_test_lock().await;
@@ -638,6 +655,8 @@ fn a_process_group_whose_members_are_exiting_is_already_terminated() {
 
 /// A session whose shell is a script that sleeps and never reads its input. The write of 1 MiB
 /// fills the terminal buffer and waits for the child, which ends after three seconds.
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_write_waiting_for_the_child_does_not_block_the_runtime() {
     let _test_lock = lifecycle_test_lock().await;
@@ -731,6 +750,8 @@ async fn a_write_waiting_for_the_child_does_not_block_the_runtime() {
 /// The close of a session ends its child first, so a write that waits for a child that never reads
 /// ends with the child and does not hold the close. The child sleeps 30 s, far longer than the
 /// close may take.
+// Unix only: the child is a sh script that uses printf, stty, cat or sleep, which Windows does not have (S331).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_close_ends_a_write_that_waits_for_the_child() {
     let _test_lock = lifecycle_test_lock().await;

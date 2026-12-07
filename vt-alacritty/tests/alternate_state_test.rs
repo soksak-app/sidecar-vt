@@ -6,6 +6,8 @@
 // with a tick and each drawn frame with `consumed`. Every wait ends on an output line of the sidecar and counts no reads or time:
 // the test reads the full screen at the start and after each `screen.changed` until the screen shows the mark, and the answer of
 // a read follows every event of the output before it; the limit of .config/nextest.toml bounds a hung test.
+// Unix only: the program of each session is a /bin/sh script (cat, printf, read, sleep), which Windows does not run (S331).
+#![cfg(unix)]
 #[allow(dead_code)]
 #[path = "../src/engine.rs"]
 mod engine;

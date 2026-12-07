@@ -3,14 +3,14 @@
 #[path = "support/events_test.rs"]
 mod events_test;
 
-use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use soksak_sidecar_vt_core::events::{EventLog, Level, Options};
 use soksak_sidecar_vt_core::pty::{PtyService, fault};
 
-/// The PTY tests of this binary run one at a time, because a process group of one test must not be seen by another.
+/// The PTY tests of this binary run one at a time, because a process group of one test must not be seen by another. The lock
+/// of the standard library is flock on Unix and LockFileEx on Windows (S331).
 fn native_pty_test_lock() -> std::fs::File {
     let path = std::env::temp_dir().join("soksak-vt-core-pty-tests.lock");
     let file = std::fs::OpenOptions::new()
@@ -20,9 +20,18 @@ fn native_pty_test_lock() -> std::fs::File {
         .write(true)
         .open(path)
         .expect("PTY test lock file must open");
-    nix::fcntl::flock(file.as_raw_fd(), nix::fcntl::FlockArg::LockExclusive)
-        .expect("PTY test lock must acquire");
+    file.lock().expect("PTY test lock must acquire");
     file
+}
+
+/// A program that waits for its input: cat on Unix, and on Windows the command interpreter, which waits for a command
+/// (S331).
+fn waiting_program() -> String {
+    if cfg!(windows) {
+        std::env::var("ComSpec").expect("ComSpec names the command interpreter")
+    } else {
+        "/bin/cat".to_string()
+    }
 }
 
 // A child whose wait fails, with no view attached, is recorded: the record is the only report of the failure.
@@ -33,7 +42,7 @@ async fn a_failed_child_wait_without_a_view_is_recorded() {
     let service = PtyService::new(events.handle());
     let (sender, receiver) = soksak_sidecar_vt_core::pty::output_channel();
     let session = service
-        .open("/bin/cat", &[], None, 80, 24, sender)
+        .open(&waiting_program(), &[], None, 80, 24, sender)
         .expect("open the session");
     drop(receiver);
     fault::fail_wait_of(&session);

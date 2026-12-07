@@ -4,25 +4,38 @@
 // with the exact text that the session receives for each. The program of the session writes the output, an OSC 9 notice that
 // the engine has read it, and then the hexadecimal bytes that it read before each `Z` as an OSC 9 notice, so each wait ends on
 // the notice that it awaits; the limit of .config/nextest.toml bounds a hung test.
+// The session test is Unix only: the program of its session is the sh script fixtures/programs/wheel-program.sh (stty, cat),
+// made executable by its mode, which Windows does not run (S331). The modes of the engine are judged on every platform.
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[cfg(unix)]
 #[path = "../../vt-core/tests/support/host_output_test.rs"]
 mod host_output;
 
 use engine::AlacrittyEngine;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
 use soksak_sidecar_vt_core::events::{EventLog, Options};
-use soksak_sidecar_vt_core::protocol::{Engine, make_default_session_port_factory, serve};
+use soksak_sidecar_vt_core::protocol::Engine;
+#[cfg(unix)]
+use soksak_sidecar_vt_core::protocol::{make_default_session_port_factory, serve};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 
 const CASES: &str = include_str!("fixtures/terminal-read-wheel-routes.json");
 
 /// The notice that the program writes after the output of the case, so the test knows that the engine has read the output.
+#[cfg(unix)]
 const READY_NOTICE: &str = "wheel-case-ready";
 /// The start of the notice that carries the bytes that the program read before the marker `Z`.
+#[cfg(unix)]
 const GOT: &str = "got:";
 
 fn cases() -> Vec<Value> {
@@ -77,11 +90,13 @@ fn each_shared_case_sets_the_modes_of_its_output() {
 }
 
 /// The lines of the service and the writer of its requests for one case.
+#[cfg(unix)]
 struct Service {
     to_serve: DuplexStream,
     lines: Lines<BufReader<DuplexStream>>,
 }
 
+#[cfg(unix)]
 impl Service {
     async fn send(&mut self, body: Value) {
         let line = json!({"surface": "s1", "root": "/tmp", "body": body}).to_string();
@@ -116,12 +131,14 @@ impl Service {
 }
 
 /// The hexadecimal text of the bytes of `text`, as the program reports them.
+#[cfg(unix)]
 fn hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Runs the output of one case in a session, sends each of its scrolls followed by the marker `Z`, and returns the hexadecimal
 /// bytes that the program read before each marker.
+#[cfg(unix)]
 async fn run_case(case: &Value) -> Vec<String> {
     let directory = tempfile::tempdir().expect("create the folder of the test");
     let output_file = directory.path().join("output");
@@ -192,6 +209,7 @@ async fn run_case(case: &Value) -> Vec<String> {
 
 /// The session receives the exact text of each scroll of each case: the mouse report of the wheel, the cursor keys of the
 /// alternate scroll, or nothing when the scroll moves the viewport.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_shared_case_writes_the_text_of_each_scroll_to_the_session() {
     for case in cases() {

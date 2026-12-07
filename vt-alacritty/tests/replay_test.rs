@@ -1,24 +1,35 @@
 // The replay executable (core docs/spec/replay.md#replay-executable) rebuilds the screens of a session from the stored inputs:
 // a session served with the real engine and a real PTY is replayed from its event file, and every hash that the executable
 // prints equals the hash that the service stored in its frame record.
+// The served sessions are Unix only: their program is /bin/cat, whose echo of the typed line the hashes cover, and Windows has
+// no such program (S331). The replay of the contract inputs runs on every platform.
+#[cfg(unix)]
 #[path = "../src/engine.rs"]
 #[allow(dead_code)]
 mod engine;
+#[cfg(unix)]
 #[path = "../../vt-core/tests/support/host_output_test.rs"]
 mod host_output;
 
+#[cfg(unix)]
 use engine::AlacrittyEngine;
 use serde_json::Value;
+#[cfg(unix)]
 use soksak_sidecar_vt_core::events::{EventLog, Options, read_run_lines};
+#[cfg(unix)]
 use soksak_sidecar_vt_core::protocol::{Engine, make_default_session_port_factory, serve};
 use std::io::Write;
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Writes the policy file of the folder that stores every level of every class: the replay needs the input and frame events
 /// below error, which the default policy refuses.
+#[cfg(unix)]
 fn all_levels_policy(directory: &std::path::Path) -> std::path::PathBuf {
     let file = directory.join("log-policy.json");
     std::fs::write(
@@ -31,6 +42,7 @@ fn all_levels_policy(directory: &std::path::Path) -> std::path::PathBuf {
 
 /// The events of one served session: a PTY running `cat` is opened, configured, and fed the line
 /// "\u{d55c}a" with a newline.
+#[cfg(unix)]
 async fn served_session() -> Vec<Value> {
     let directory = tempfile::tempdir().expect("create the folder of the events");
     let mut options = Options::service(directory.path().join("logs"), "replay".to_string());
@@ -151,6 +163,7 @@ fn replay(lines: &[Value]) -> (bool, Vec<Value>, String) {
     )
 }
 
+#[cfg(unix)]
 fn sidecar_lines(lines: Vec<Value>) -> Vec<Value> {
     lines
         .into_iter()
@@ -158,6 +171,7 @@ fn sidecar_lines(lines: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn every_hash_that_the_replay_prints_equals_the_hash_of_the_frame_record() {
     let lines = sidecar_lines(served_session().await);
@@ -191,6 +205,7 @@ async fn every_hash_that_the_replay_prints_equals_the_hash_of_the_frame_record()
     assert_eq!(replayed, stored);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_altered_input_changes_the_hashes_that_follow_it() {
     let lines = sidecar_lines(served_session().await);
@@ -216,6 +231,7 @@ async fn an_altered_input_changes_the_hashes_that_follow_it() {
     assert_ne!(original, changed, "the altered input left every hash equal");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_gap_in_the_sequences_of_the_inputs_is_an_error() {
     let lines = sidecar_lines(served_session().await);
@@ -231,6 +247,7 @@ async fn a_gap_in_the_sequences_of_the_inputs_is_an_error() {
 
 /// The answer of the host that it presented image `image` of the view, which the configure of the session declares with
 /// generation 1 and raster 1; the service releases its next draw only for an answer that names all four fields.
+#[cfg(unix)]
 fn consumed(image: u64) -> String {
     format!(
         "{{\"surface\":\"s1\",\"root\":\"/tmp\",\"body\":{{\"image\":{{\"consumed\":{{\"name\":\"view\",\"generation\":1,\"raster\":1,\"sequence\":{image}}}}}}}}}\n"
@@ -238,9 +255,11 @@ fn consumed(image: u64) -> String {
 }
 
 /// The input line of the service that writes "\u{d55c}a" and a newline to the program.
+#[cfg(unix)]
 const WRITE_LINE: &str = r#"{"surface":"s1","root":"/tmp","body":{"operation":"input","actions":[{"type":"insert","text":"\ud55ca\n","replacementRange":null,"attributed":false}],"preedit":{"text":"","markedRange":null,"selectedRange":null,"replacementRange":null,"attributed":false}}}"#;
 
 /// The highest sequence among the events of the session that are replay inputs.
+#[cfg(unix)]
 fn last_input(lines: &[Value]) -> u64 {
     lines
         .iter()
@@ -262,6 +281,7 @@ fn last_input(lines: &[Value]) -> u64 {
 
 /// A session in which the page scrolls the viewport, selects text and changes the theme, served with the real engine. Each
 /// step is sent after the service stored the inputs of the step before it, and the frames are answered as the host does.
+#[cfg(unix)]
 async fn viewed_session() -> Vec<Value> {
     let directory = tempfile::tempdir().expect("create the folder of the events");
     let mut options = Options::service(directory.path().join("logs"), "view".to_string());
@@ -428,6 +448,7 @@ async fn viewed_session() -> Vec<Value> {
 }
 
 /// The events of a replay input kind of the session in the order of `sequence`.
+#[cfg(unix)]
 fn inputs_of(lines: &[Value]) -> Vec<&Value> {
     let mut inputs: Vec<&Value> = lines
         .iter()
@@ -447,6 +468,7 @@ fn inputs_of(lines: &[Value]) -> Vec<&Value> {
     inputs
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_view_changes_of_a_session_are_inputs_in_the_order_of_application() {
     let lines = sidecar_lines(viewed_session().await);
@@ -489,6 +511,7 @@ async fn the_view_changes_of_a_session_are_inputs_in_the_order_of_application() 
     assert!(inputs.iter().all(|line| line["session"].is_string()));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_session_with_a_scroll_a_selection_and_a_theme_replays_to_the_stored_hashes() {
     let lines = sidecar_lines(viewed_session().await);
