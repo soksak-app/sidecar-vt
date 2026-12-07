@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S329-3: Windows 에서 persistent service 는 named pipe `\\.\pipe\soksak-service-<executable-name>-<pid>` 에서 listen 한다. 이 pipe 는 그 user 만 열 수 있고, remote client 를 거부하며, 두 번째 서비스가 그 이름을 가질 수 없다. 서비스는 console control event 에서 멈춘다. 검증: `not implemented on windows` 응답의 Red, Green 은 lead 의 실행 대기 중.
 - S329-2: Windows 에서 private file 과 service lock, file watch, locale, process 시작, process watch, stall dump, PTY session 이 동작한다. Session 은 close 가 끝내는 job object 와 함께 pseudoconsole 에서 돌고, program 의 마지막 출력은 그 끝 뒤에 읽힌다.
 - S329-1: workspace가 Windows에서 build된다. account, file, clock, service transport, PTY의 Unix code는 `vt-core/src/platform/unix/`에 있고, Windows는 account와 system module을 가지며, 다른 Windows module은 `not implemented on windows`로 답한다.
 - S328: 창이 가려지거나 숨었다가 다시 그리는 region은 화면이 마지막 frame 뒤로 바뀌지 않았어도, 그리고 전송 중인 frame의 답 뒤에 현재 화면을 한 번 그리므로, idle 터미널의 `sok capture --covered`가 끝없이 기다리지 않고 region이 새 frame을 보이는 것을 본다(core F1960).

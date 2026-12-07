@@ -6,11 +6,6 @@ pub(crate) fn unsupported(operation: &str) -> String {
     format!("{operation}: not implemented on windows")
 }
 
-/// The I/O error of an operation that Windows does not implement.
-fn unsupported_io(operation: &str) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::Unsupported, unsupported(operation))
-}
-
 pub mod frame {
     /// The token of the image envelope of a frame, a section that Windows does not draw yet.
     pub(crate) fn image_token(
@@ -42,67 +37,5 @@ pub mod process_group {
         Err(super::unsupported(&format!(
             "read the terminal of process {pid}"
         )))
-    }
-}
-
-pub mod service_transport {
-    use std::path::PathBuf;
-    use tokio::net::windows::named_pipe::NamedPipeServer;
-
-    pub type ReadHalf = tokio::io::ReadHalf<NamedPipeServer>;
-    pub type WriteHalf = tokio::io::WriteHalf<NamedPipeServer>;
-
-    pub struct Listener;
-
-    impl Listener {
-        pub fn bind() -> Result<Listener, String> {
-            Err(super::unsupported("listen on the service pipe"))
-        }
-
-        pub fn address(&self) -> &str {
-            ""
-        }
-
-        pub fn folder(&self) -> Option<PathBuf> {
-            None
-        }
-
-        pub async fn accept(&self) -> Result<(ReadHalf, WriteHalf), String> {
-            Err(super::unsupported("accept a service client"))
-        }
-    }
-
-    pub fn previous_folder(_socket: &str) -> Result<Option<PathBuf>, String> {
-        Ok(None)
-    }
-
-    pub struct Termination;
-
-    impl Termination {
-        pub fn install() -> Result<Termination, String> {
-            Err(super::unsupported(
-                "the termination requests of the service",
-            ))
-        }
-
-        pub async fn requested(&mut self) -> &'static str {
-            std::future::pending().await
-        }
-    }
-
-    pub struct SocketOutput(pub WriteHalf);
-
-    impl crate::protocol::OutputWriter for SocketOutput {
-        async fn write_line(&mut self, _line: crate::protocol::OutputLine) -> std::io::Result<()> {
-            Err(super::unsupported_io("write the service pipe"))
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn pair() -> (
-        tokio::net::windows::named_pipe::NamedPipeClient,
-        (ReadHalf, WriteHalf),
-    ) {
-        panic!("{}", super::unsupported("a pipe pair"))
     }
 }

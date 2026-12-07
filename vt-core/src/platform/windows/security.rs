@@ -1,7 +1,8 @@
 //! The user of the process and the security descriptors that limit an object to that user on Windows. The Unix modes 0700
 //! and 0600 of the other systems are a protected access list (DACL) here: the list takes no entry from its parent, and its
 //! one entry allows the user of the process all access. The functions mirror `platform/windows/private_files.rs` of the host
-//! of core, because sidecar-vt does not depend on a crate of core.
+//! of core, because sidecar-vt does not depend on a crate of core. That module of core is the source of truth: until the copy
+//! is removed (the item S329 of docs/features.md), a change to one is made to the other.
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;

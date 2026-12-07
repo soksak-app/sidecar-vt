@@ -1,5 +1,6 @@
 # Changelog
 
+- S329-3: On Windows the persistent service listens on the named pipe `\\.\pipe\soksak-service-<executable-name>-<pid>`, which only its user opens, which refuses remote clients and whose name a second service cannot take, and it stops at the console control events. Verification: Red of the answer `not implemented on windows`; Green pending the run of the lead.
 - S329-2: On Windows the private files and the service lock, the file watch, the locale, the start of a process, the process watch, the stall dump and the PTY sessions work: a session runs in a pseudoconsole with a job object that its close ends, and the last output of a program is read after its end.
 - S329-1: The workspace builds on Windows: the Unix code of accounts, files, the clock, the service transport and the PTY lives under `vt-core/src/platform/unix/`, Windows has its account and system modules, and the other Windows modules answer `not implemented on windows`.
 - S328: A region that draws again after its window was covered or hidden draws its current screen once, also when the screen did not change since its last frame, and after the answer of a frame in flight, so `sok capture --covered` of an idle terminal sees the region present a new frame instead of waiting without end (core F1960).

@@ -976,7 +976,7 @@
           "clients"
         ]
       },
-      "description": "The service stops. reason is SIGTERM, SIGINT, shutdown (the shutdown request of the last client), folder-removed (the service folder was removed), endpoint-removed (endpoint.json was removed) or endpoint-replaced (endpoint.json names another service). clients is the number of client tasks the service still holds."
+      "description": "The service stops. reason is SIGTERM or SIGINT on macOS and Linux, CTRL_C, CTRL_CLOSE, CTRL_SHUTDOWN or CTRL_LOGOFF on Windows, shutdown (the shutdown request of the last client), folder-removed (the service folder was removed), endpoint-removed (endpoint.json was removed) or endpoint-replaced (endpoint.json names another service). clients is the number of client tasks the service still holds."
     },
     "sidecar.vt.session_end": {
       "layer": "sidecar",
