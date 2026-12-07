@@ -14,7 +14,7 @@ use super::security::{
 };
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Security::Authorization::{
-    GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    GetSecurityInfo, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetSecurityDescriptorOwner,
@@ -28,7 +28,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FILE_WRITE_DATA, FileRenameInfoEx, GetFileInformationByHandle,
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, OPEN_ALWAYS, OPEN_EXISTING,
-    SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx,
+    READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx,
 };
 use windows::Win32::System::IO::OVERLAPPED;
 use windows::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
@@ -138,23 +138,37 @@ pub fn make_private_directory(path: &Path) -> Result<()> {
 
 /// Why the object at path is not private, read from its owner and its access list: it belongs to another user, or an
 /// entry of its list allows another user. An entry that denies access takes nothing from the check.
+///
+/// The descriptor is read through a handle of this module, which shares read, write and delete (S331). GetNamedSecurityInfoW
+/// opens the object itself with a share mode that its caller cannot choose and that does not share delete (the open of
+/// `get_security_file` of Wine shares read and write only), and a replace of the file while such an open is held fails with
+/// ERROR_ACCESS_DENIED: the install of the shell integration checks the access of a file that the install of another session
+/// replaces at the same moment, and that check was the one open of the install whose share mode this module did not set.
 fn access_fault(path: &Path) -> std::result::Result<Option<String>, String> {
-    let name = wide(path);
+    // FILE_FLAG_BACKUP_SEMANTICS opens a folder as well as a file.
+    let object = open_file(
+        path,
+        READ_CONTROL.0,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        None,
+    )
+    .map_err(|error| format!("read the access list: {error}"))?;
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: name is a NUL-terminated path, and the call stores an allocation in descriptor.
+    // SAFETY: the handle of object is open with READ_CONTROL, and the call stores an allocation in descriptor.
     unsafe {
-        GetNamedSecurityInfoW(
-            PCWSTR(name.as_ptr()),
+        GetSecurityInfo(
+            HANDLE(object.as_raw_handle()),
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             None,
             None,
             None,
             None,
-            &mut descriptor,
+            Some(&mut descriptor),
         )
     }
-    // silent: ok turns the status of GetNamedSecurityInfoW into the Result reported on the next line.
+    // silent: ok turns the status of GetSecurityInfo into the Result reported on the next line.
     .ok()
     .map_err(|error| format!("read the access list: {}", io_error(error)))?;
     let fault = User::current().and_then(|user| descriptor_fault(descriptor, user.sid()));
