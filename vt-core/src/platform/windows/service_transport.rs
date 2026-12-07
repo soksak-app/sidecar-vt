@@ -244,6 +244,7 @@ mod tests {
         ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
     };
     use windows::Win32::Security::DACL_SECURITY_INFORMATION;
+    use windows::core::PWSTR;
 
     /// The access list of the pipe instance as SDDL.
     fn access_list(pipe: &NamedPipeServer) -> String {
@@ -300,7 +301,12 @@ mod tests {
         // descriptor to the new pipe; P is the protection flag, so the list holds no inherited entry.
         assert_eq!(
             access_list(&*listener.instance.lock().await),
-            format!("D:P(A;;FA;;;{})", user_sid().unwrap())
+            format!(
+                "D:P(A;;FA;;;{})",
+                super::super::security::User::current()
+                    .and_then(|user| user.text())
+                    .expect("the user of the test")
+            )
         );
         let second = Listener::bind();
         assert!(
