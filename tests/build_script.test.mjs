@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const buildScript = await readFile(join(repository, "vt-alacritty/build.rs"));
@@ -26,8 +26,15 @@ const cases = [
   },
 ];
 
+// The cases build their crates in one target folder, so the dependencies of the build script are built once. A build has
+// no fixed duration: a cold build on Windows took longer than 25 s, so neither the cargo run nor the test has a time limit,
+// and cargo ends by itself, with the refusal of the build script that the case judges or with another failure that the
+// assertions report (S331).
+const shared = await mkdtemp(join(tmpdir(), "vt-build-script-target-"));
+after(() => rm(shared, { recursive: true, force: true }));
+
 for (const contractCase of cases) {
-  test(contractCase.name, { timeout: 30000 }, async (t) => {
+  test(contractCase.name, async (t) => {
     const temporary = await mkdtemp(join(tmpdir(), "vt-build-script-contract-"));
     t.after(() => rm(temporary, { recursive: true, force: true }));
 
@@ -54,8 +61,7 @@ for (const contractCase of cases) {
       {
         cwd: crate,
         encoding: "utf8",
-        timeout: 25000,
-        env: { ...process.env, CARGO_TARGET_DIR: join(temporary, "target") },
+        env: { ...process.env, CARGO_TARGET_DIR: shared },
       },
     );
     assert.equal(result.error, undefined, `${result.error ?? ""}\n${result.stderr}`);
