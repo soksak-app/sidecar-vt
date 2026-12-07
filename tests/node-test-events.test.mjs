@@ -6,8 +6,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { lines } from "./platform.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { lines, windows } from "./platform.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reporter = path.join(root, "scripts", "node-test-events.mjs");
@@ -20,8 +20,9 @@ function runWithEvents(t, folder, files) {
   delete env.NODE_TEST_CONTEXT;
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
+      // node loads a reporter as a module, whose name is a URL; a path of Windows with its drive letter is not one (S329-5).
       "--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
-      `--test-reporter=${reporter}`, `--test-reporter-destination=${events}`, ...files,
+      `--test-reporter=${pathToFileURL(reporter).href}`, `--test-reporter-destination=${events}`, ...files,
     ], { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], signal: t.signal });
     const output = [];
     child.stdout.on("data", (chunk) => output.push(chunk));
@@ -48,7 +49,8 @@ test("a test file that a signal ends leaves the signal and its last output in th
   writeFileSync(path.join(folder, "ended.mjs"), [
     'import test from "node:test";',
     'test("first", () => {});',
-    'test("ended", () => { process.stderr.write("the last output\\n"); process.kill(process.pid, "SIGTERM"); return new Promise((resolve) => setTimeout(resolve, 5000)); });',
+    // The kill follows the write of the output, which a pipe takes later on some systems.
+    'test("ended", () => { process.stderr.write("the last output\\n", () => process.kill(process.pid, "SIGTERM")); return new Promise((resolve) => setTimeout(resolve, 5000)); });',
     'test("after", () => {});',
     "",
   ].join("\n"));
@@ -57,7 +59,10 @@ test("a test file that a signal ends leaves the signal and its last output in th
   const output = events.find((event) => event.type === "test:stderr" && event.file === file);
   assert.equal(output?.message, "the last output\n", JSON.stringify(events));
   const failed = events.find((event) => event.type === "test:fail" && event.file === file && event.nesting === 0);
-  assert.equal(failed?.error?.signal, "SIGTERM", JSON.stringify(events));
+  // The end of the file as scripts/node-test-events.mjs states it: the signal on macOS and Linux, and on Windows, which has no
+  // signals, the exit status 1 of TerminateProcess with no signal.
+  const end = windows ? { exitCode: 1, signal: null } : { exitCode: null, signal: "SIGTERM" };
+  assert.deepEqual({ exitCode: failed?.error?.exitCode, signal: failed?.error?.signal }, end, JSON.stringify(events));
   assert.ok(events.indexOf(output) < events.indexOf(failed), "the output comes before the end of the file");
   assert.ok(events.every((event) => typeof event.at === "string"), "every event has its time");
 });

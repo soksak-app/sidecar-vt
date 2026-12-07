@@ -41,6 +41,9 @@ for (const contractCase of cases) {
     await mkdir(join(crate, "src"));
     await copyFile(join(repository, "tests/fixtures/build-script/main.rs"), join(crate, "src/main.rs"));
     await writeFile(join(crate, "build.rs"), buildScript);
+    // rustup selects the toolchain of rust-toolchain.toml only inside the repository; the crate of the test lies outside it, so it
+    // holds the same file, and cargo there is the declared version instead of the default toolchain of the machine (S329-5).
+    await copyFile(join(repository, "rust-toolchain.toml"), join(crate, "rust-toolchain.toml"));
     if (contractCase.declaration !== null) {
       await writeFile(join(crate, "sidecar.json"), contractCase.declaration);
     }

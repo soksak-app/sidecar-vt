@@ -46,8 +46,8 @@ test("make check-range without RANGE names its usage and fails (S325)", { timeou
 test("make build and release pass an explicit diagnostics feature to Cargo (S78)", { timeout: 30000 }, () => {
   const build = recipe("build", ["FEATURES=diagnostics"]);
   const release = recipe("release", ["FEATURES=diagnostics", "OUT=/tmp/vt-s78-dry-run"]);
-  assert.match(build, /cargo build\s+--features diagnostics\s+-p soksak-sidecar-vt-alacritty/);
-  assert.match(release, /cargo build\s+--features diagnostics\s+-p soksak-sidecar-vt-alacritty/);
+  assert.match(build, /cargo(?:\.exe)? build\s+--features diagnostics\s+-p soksak-sidecar-vt-alacritty/);
+  assert.match(release, /cargo(?:\.exe)? build\s+--features diagnostics\s+-p soksak-sidecar-vt-alacritty/);
   assert.match(release, /npm pack --silent --pack-destination \/tmp\/vt-s78-dry-run \.\/vt-alacritty/);
 });
 
@@ -68,7 +68,8 @@ test("no git hook runs at a push (S325)", { timeout: 30000 }, () => {
 // Each Rust test reports its own result, elapsed time and time limit through cargo-nextest with the declared config (S76).
 test("make test runs each Rust test through cargo-nextest with the declared config (S76)", { timeout: 30000 }, () => {
   const commands = recipe("test");
-  const harnessLines = commands.split("\n").filter((line) => /cargo test\b/.test(line));
+  // make for Windows names cargo by its Windows path, which ends with .exe (S329-5).
+  const harnessLines = commands.split("\n").filter((line) => /cargo(?:\.exe)? test\b/.test(line));
   assert.deepEqual(harnessLines.filter((line) => !/--doc\b/.test(line)), [], "make test runs a Rust test through the default harness");
   assert.match(commands, /node scripts\/nextest-run\.mjs --config-file \.config\/nextest\.toml[^\n]*--workspace/);
   const config = readFileSync(path.join(root, ".config", "nextest.toml"), "utf8");
@@ -79,7 +80,7 @@ test("make test runs each Rust test through cargo-nextest with the declared conf
 // doc test: the usage examples of the Rust sources are unit tests that run through cargo-nextest (S76-2).
 test("make test runs no doc test, so every Rust test has a nextest time and limit (S76-2)", { timeout: 30000 }, () => {
   const commands = recipe("test");
-  assert.deepEqual(commands.split("\n").filter((line) => /cargo test\b.*--doc\b/.test(line)), [], "make test runs a doc test");
+  assert.deepEqual(commands.split("\n").filter((line) => /cargo(?:\.exe)? test\b.*--doc\b/.test(line)), [], "make test runs a doc test");
 });
 
 // The installation stage is make install (core docs/spec/plugins.md#repositories); the build and the tests consume what it installed.
@@ -99,7 +100,7 @@ test("each command of build, test and repeat that runs Cargo gives it MACOS_MINI
   assert.match(minimum, /^\d+\.\d+$/, `MACOS_MINIMUM is ${JSON.stringify(minimum)}`);
   const target = new RegExp(`(?:^|\\s)MACOSX_DEPLOYMENT_TARGET=${minimum.replace(".", "\\.")}\\s`);
   const recipes = [recipe("build"), recipe("test"), recipe("repeat", ["PACKAGE=soksak-sidecar-vt-core", "COUNT=1"])];
-  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo (?:build|clippy|test)\b|nextest-run\.mjs|node --test\b.* tests\/$/.test(line));
+  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo(?:\.exe)? (?:build|clippy|test)\b|nextest-run\.mjs|node --test\b.* tests\/$/.test(line));
   assert.ok(commands.some((line) => /node --test\b.* tests\/$/.test(line)), "make test runs no node test");
   for (const command of commands) {
     assert.match(command, target, `the command gives Cargo no MACOSX_DEPLOYMENT_TARGET=${minimum}: ${command}`);
@@ -193,10 +194,10 @@ test("build, test and repeat check that cargo was found, and the check names the
 // scripts/nextest-run.mjs, which reads the output of Cargo with the same check (S163).
 test("each Cargo command of build, test and repeat runs under the link check (S163)", { timeout: 30000 }, () => {
   const recipes = [recipe("build"), recipe("test"), recipe("repeat", ["PACKAGE=soksak-sidecar-vt-core", "COUNT=1"])];
-  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo (?:build|clippy|test|nextest)\b|nextest-run\.mjs/.test(line));
+  const commands = recipes.flatMap((lines) => lines.split("\n")).filter((line) => /\bcargo(?:\.exe)? (?:build|clippy|test|nextest)\b|nextest-run\.mjs/.test(line));
   assert.notEqual(commands.length, 0);
   for (const command of commands) {
-    assert.match(command, /\bnode scripts\/check-link\.mjs \S*\bcargo (?:build|clippy|test)\b|\bnode scripts\/nextest-run\.mjs\b/, `the command runs Cargo outside the link check: ${command}`);
+    assert.match(command, /\bnode scripts\/check-link\.mjs \S*\bcargo(?:\.exe)? (?:build|clippy|test)\b|\bnode scripts\/nextest-run\.mjs\b/, `the command runs Cargo outside the link check: ${command}`);
   }
 });
 
@@ -205,7 +206,7 @@ test("each Cargo command of build, test and repeat runs under the link check (S1
 // through the same runner instead of cargo test, which runs the tests of one binary in threads of one process (S200).
 test("make repeat runs each test in its own process through the runner of make test (S200)", { timeout: 30000 }, () => {
   const lines = recipe("repeat", ["PACKAGE=soksak-sidecar-vt-alacritty", "COUNT=1", "TEST=a_flood_of_line_feeds_reports_no_lost_rows"]).split("\n");
-  assert.ok(!lines.some((line) => /\bcargo test\b/.test(line)), `make repeat runs cargo test:\n${lines.join("\n")}`);
+  assert.ok(!lines.some((line) => /\bcargo(?:\.exe)? test\b/.test(line)), `make repeat runs cargo test:\n${lines.join("\n")}`);
   const runs = lines.filter((line) => /\bnode scripts\/nextest-run\.mjs --config-file \.config\/nextest\.toml\b/.test(line));
   assert.equal(runs.length, 1, `make repeat runs no cargo-nextest run:\n${lines.join("\n")}`);
   assert.match(runs[0], / -p soksak-sidecar-vt-alacritty /);

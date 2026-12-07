@@ -4,6 +4,11 @@
 // prints the failures only at the end of the run, so a run that ends before that end leaves no cause in its output; this file
 // holds each event as it came.
 //
+// A test file that ends before its tests end is a failure of the file, whose error holds how its process ended. On macOS and
+// Linux a signal ends it, and the error holds the signal, such as SIGTERM, and no exit code. Windows has no signals: node ends
+// a process that it sends SIGTERM, SIGINT or SIGKILL with TerminateProcess and the exit status 1, so the error holds the exit
+// code 1 and no signal (S329-5).
+//
 //   node --test --test-reporter=spec --test-reporter-destination=stdout \
 //     --test-reporter=./scripts/node-test-events.mjs --test-reporter-destination=<file> tests/
 
