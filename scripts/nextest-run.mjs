@@ -35,7 +35,9 @@ export function formatEvent(line) {
 
 async function run(args) {
   process.exitCode = await runChecked("cargo", ["nextest", "run", "--message-format", "libtest-json-plus", ...args], {
-    env: { ...process.env, NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1" },
+    // The tests build without incremental data, which the Makefile gave as CARGO_INCREMENTAL=0 before the recipes ran with the
+    // cmd.exe of Windows, which takes no variable before a command (S331).
+    env: { ...process.env, CARGO_INCREMENTAL: "0", NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1" },
     format: formatEvent,
   });
 }

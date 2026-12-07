@@ -16,7 +16,8 @@ jobs:
       matrix:
         os: [macos-15, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The Makefile and the steps are sh, so each step runs in bash, which Git for Windows brings on the Windows runner.
+    # The steps are sh, so each step runs in bash, which Git for Windows brings on the Windows runner. The Makefile needs no
+    # sh: GNU make runs its recipes with the sh that it finds on PATH, and with cmd.exe on a Windows without sh (S331).
     defaults:
       run:
         shell: bash
