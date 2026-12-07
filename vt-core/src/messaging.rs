@@ -173,6 +173,27 @@ impl Drop for Registration {
 /// [`Registration::apply`].
 pub type Reports = mpsc::UnboundedReceiver<notify::Result<notify::Event>>;
 
+/// Windows reports no change when the watched folder itself is removed or renamed: notify ends the watch of a removed
+/// folder without a report, and a renamed folder keeps its watch. FSEvents of macOS and inotify of Linux report both. On
+/// Windows the parent of the folder is watched as well, so the removal or the rename of the folder is a report, which
+/// `Registration::apply` answers with `Signal::Closed` when the folder is no longer there; a report of another entry of
+/// the parent names no path in the folder and gives no signal (S331).
+#[cfg(windows)]
+fn watch_the_parent(watcher: &mut notify::RecommendedWatcher, folder: &Path) -> notify::Result<()> {
+    match folder.parent() {
+        Some(parent) => watcher.watch(parent, RecursiveMode::NonRecursive),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(windows))]
+fn watch_the_parent(
+    _watcher: &mut notify::RecommendedWatcher,
+    _folder: &Path,
+) -> notify::Result<()> {
+    Ok(())
+}
+
 /// A messages reply: the current registration, the messages after the cursor and the greatest `seq`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Messages {
@@ -222,7 +243,8 @@ impl Registration {
             watcher
                 .watch(folder, RecursiveMode::NonRecursive)
                 .map(|()| watcher)
-        });
+        })
+        .and_then(|mut watcher| watch_the_parent(&mut watcher, folder).map(|()| watcher));
         let watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
@@ -313,7 +335,12 @@ impl Registration {
             event
                 .paths
                 .iter()
-                .filter(|path| path.parent() == Some(self.watched.as_path()))
+                // FSEvents of macOS names the canonical path of the folder, and ReadDirectoryChangesW of Windows names the
+                // path that was watched, which canonicalize writes with the prefix `\\?\` there (S331).
+                .filter(|path| {
+                    path.parent()
+                        .is_some_and(|parent| parent == self.watched || parent == self.folder)
+                })
                 .filter_map(|path| {
                     path.file_name()
                         .and_then(|name| name.to_str())

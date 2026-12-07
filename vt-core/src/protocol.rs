@@ -7492,7 +7492,7 @@ where
                                 let directory = match body.get("directory") {
                                     None => None,
                                     Some(Value::String(directory))
-                                        if directory.starts_with('/') =>
+                                        if std::path::Path::new(directory).is_absolute() =>
                                     {
                                         Some(directory.clone())
                                     }
@@ -7946,7 +7946,9 @@ where
                             },
                             "messages.register" => {
                                 let folder = match body.get("folder") {
-                                    Some(Value::String(folder)) if folder.starts_with('/') => {
+                                    Some(Value::String(folder))
+                                        if std::path::Path::new(folder).is_absolute() =>
+                                    {
                                         folder.clone()
                                     }
                                     _ => {

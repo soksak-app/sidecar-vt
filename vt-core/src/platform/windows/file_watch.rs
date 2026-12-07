@@ -63,8 +63,11 @@ fn action_name(action: FILE_ACTION) -> &'static str {
 const BUFFER_BYTES: usize = 64 * 1024;
 
 /// The changes that a completed read wrote into `buffer[..size]`. A read that completed with no bytes lost changes because
-/// its buffer was full, which is the overflow of the Linux watch.
-fn changes_of(buffer: &[u32], size: usize, name: &OsString) -> Vec<Change> {
+/// its buffer was full, which is the overflow of the Linux watch. Windows reports a write of the time of an entry of a
+/// folder in `folder` as a modification of that folder, which inotify of Linux does not report for the watch of the parent;
+/// the log folder of the writer is such a folder beside the policy file, so each line that the writer stored there woke
+/// the policy watch, which stored a line of its own. A modification of a folder in `folder` is left out, as on Linux (S331).
+fn changes_of(buffer: &[u32], size: usize, name: &OsString, folder: &Path) -> Vec<Change> {
     if size == 0 {
         return vec![Change {
             vnode: "folder",
@@ -85,14 +88,13 @@ fn changes_of(buffer: &[u32], size: usize, name: &OsString) -> Vec<Change> {
             )
         };
         let entry_name = OsString::from_wide(entry_name);
-        changes.push(Change {
-            vnode: if same_name(&entry_name, name) {
-                "file"
-            } else {
-                "folder"
-            },
-            flags: vec![action_name(entry.Action)],
-        });
+        let of_file = same_name(&entry_name, name);
+        if of_file || entry.Action != FILE_ACTION_MODIFIED || !folder.join(&entry_name).is_dir() {
+            changes.push(Change {
+                vnode: if of_file { "file" } else { "folder" },
+                flags: vec![action_name(entry.Action)],
+            });
+        }
         if entry.NextEntryOffset == 0 {
             return changes;
         }
@@ -198,7 +200,8 @@ fn watch_loop(
             ));
             return;
         }
-        let changes = changes_of(&buffer, size as usize, name);
+        // default: watch_file names a path with a folder, so the parent is there.
+        let changes = changes_of(&buffer, size as usize, name, path.parent().unwrap_or(path));
         if !changes.is_empty() {
             changed(&changes);
         }

@@ -310,7 +310,9 @@ fn launch_request(owner: &str, params: &Value) -> Result<ShellRequest, String> {
     let (shell, program, args) = open_launch(params)?;
     let directory = match params.get("directory") {
         None => None,
-        Some(Value::String(directory)) if directory.starts_with('/') => Some(directory.clone()),
+        Some(Value::String(directory)) if std::path::Path::new(directory).is_absolute() => {
+            Some(directory.clone())
+        }
         Some(_) => return Err("open directory must be an absolute path".to_string()),
     };
     Ok(ShellRequest {
