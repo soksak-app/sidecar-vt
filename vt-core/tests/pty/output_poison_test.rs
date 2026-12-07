@@ -43,9 +43,9 @@ pub(super) async fn completed(
     let id = service
         .open(&program, &arguments, None, 80, 24, tx)
         .expect("open retained-output fixture");
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut exited = false;
-        let mut bytes = Vec::new();
+    let mut exited = false;
+    let mut bytes = Vec::new();
+    let arrived = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         // A pseudoconsole of Windows writes its own control sequences around the output of the program, so the output
         // holds the text and may hold more.
         while !exited || !bytes.windows(8).any(|part| part == b"retained") {
@@ -56,8 +56,14 @@ pub(super) async fn completed(
             }
         }
     })
-    .await
-    .expect("fixture output and exit did not arrive");
+    .await;
+    // The failure names what arrived, so a session without its end tells itself apart from a session whose end came
+    // without the text (S332-3).
+    assert!(
+        arrived.is_ok(),
+        "fixture output and exit did not arrive within 10 s: exited {exited}, output {:?}",
+        String::from_utf8_lossy(&bytes)
+    );
     let session = service.session(&id).expect("retained session");
     (lock, service, session, rx)
 }
