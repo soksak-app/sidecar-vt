@@ -250,7 +250,7 @@ test("with no sh on PATH, make reads its values and runs the checks of make test
   assert.equal(values.status, 0, values.stderr);
   assert.match(lines(values.stdout).trim(), /^\[windows-(?:x64|arm64)\] \[\d{8}T\d{6}-\d+\]$/);
   const checks = lines(spawnSync(makeProgram(), ["-n", "--no-print-directory", "test"], { cwd: root, encoding: "utf8", timeout: 30000, env }).stdout)
-    .trim().split("\n").filter((line) => /\bsok-check\b|scripts\/files\.mjs mkdir/.test(line));
+    .trim().split("\n").filter((line) => /\bsok-check\b|scripts\/files\.mjs mkdir \S*test-runs$/.test(line));
   assert.equal(checks.length, 4, `make test runs the checks ${JSON.stringify(checks)}`);
   checks.forEach((line, index) => {
     const result = spawnSync(makeProgram(), ["-s", "--no-print-directory", "--eval", `probe-${index}: ; ${line}`, `probe-${index}`],
