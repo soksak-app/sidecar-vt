@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S332-5: version은 0.0.57이므로 release run이 0.0.56 이후의 작업을 publish한다: 세 runner의 S331 검사와 sh 없는 Makefile, S331과 S332의 Windows 수정, Windows에서 program의 온전한 마지막 출력, elevated administrator의 private folder owner, PowerShell에서의 Windows 검사.
 - S332-7: CI와 release는 Windows step을 Git for Windows의 bash 대신 PowerShell에서 실행하므로 plain Windows를 검사한다.
 - S332-6: Windows에서 elevated administrator가 만든 folder도 private가 된다: private로 만들 때 user를 owner로도 만든다.
 - S332-1: Windows에서 program의 마지막 출력이 64 KiB를 넘어도 session의 끝 전에 session에 온전히 닿는다.

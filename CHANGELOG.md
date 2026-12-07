@@ -1,5 +1,6 @@
 # Changelog
 
+- S332-5: The version is 0.0.57, so the release run publishes the work since 0.0.56: the checks of S331 on the three runners and the Makefile without sh, the Windows fixes of S331 and S332, the whole last output of a program on Windows, the owner of a private folder of an elevated administrator, and the Windows checks in PowerShell.
 - S332-7: CI and the release run the steps of Windows in PowerShell instead of the bash of Git for Windows, so they check a plain Windows.
 - S332-6: On Windows a folder that an elevated administrator created becomes private: making it private also makes the user its owner.
 - S332-1: On Windows the last output of a program reaches the session whole, also beyond 64 KiB, before the end of the session.
