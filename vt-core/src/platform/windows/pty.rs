@@ -12,7 +12,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty};
 use std::io::{ErrorKind, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use tokio::sync::mpsc;
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -363,6 +363,9 @@ impl Group {
     }
 }
 
+/// How long the end of a child waits for a child whose end began, when TerminateProcess refused to end it.
+const ENDING_WAIT_MS: u32 = 5000;
+
 /// Ends every process of the job of a session (`TerminateJobObject`). A job without a running process answers
 /// `NoSuchProcess`.
 pub fn kill_group(group: Option<&Group>) -> Result<KillResult, String> {
@@ -422,9 +425,32 @@ pub fn signal_child(
         ));
     }
     // SAFETY: the process handle of the child is open.
-    unsafe { TerminateProcess(process, 1) }
-        .map_err(|error| format!("end PTY child {pid}: {error}"))?;
-    Ok((pid, KillResult::Sent))
+    match unsafe { TerminateProcess(process, 1) } {
+        Ok(()) => Ok((pid, KillResult::Sent)),
+        // The handle of the child has every right, so TerminateProcess refuses it only for a process whose end began, such
+        // as by the close of its pseudoconsole or the end of its job. Windows sets the exit code of such a process when its
+        // end begins and signals its handle only when its threads ended, so a child whose exit code was read, as by wait of
+        // the PTY library, can still be unsignaled at the check above.
+        Err(error) if error.code() == E_ACCESSDENIED => {
+            // timer bound child end: a process that refuses the end without ending gives no event, so the wait for the end
+            // that began lasts at most ENDING_WAIT_MS.
+            // SAFETY: the process handle of the child is open.
+            let state = unsafe { WaitForSingleObject(process, ENDING_WAIT_MS) };
+            if state == WAIT_OBJECT_0 {
+                return Ok((pid, KillResult::NoSuchProcess));
+            }
+            if state == WAIT_TIMEOUT {
+                return Err(format!(
+                    "end PTY child {pid}: TerminateProcess answered {error}, and the child did not end within {ENDING_WAIT_MS} ms"
+                ));
+            }
+            Err(format!(
+                "end PTY child {pid}: wait for its end after {error}: {}",
+                std::io::Error::last_os_error()
+            ))
+        }
+        Err(error) => Err(format!("end PTY child {pid}: {error}")),
+    }
 }
 
 /// Waits until the child pid ends, without closing the handle of the child, which the PTY library holds, so the pid is
