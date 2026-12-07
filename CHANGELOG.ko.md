@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S330: 버전이 0.0.56이므로 release run은 0.0.55 이후의 작업을 게시한다: sidecar의 Windows x86_64 build(S329), 그 private file, PTY, named pipe service, section frame과 release run의 windows-x64 artifact다.
 - S329-5: CI와 release run에 windows-x64 runner가 더해지고, windows-x64 release는 executable을 `<path>.exe`로 담으며, Makefile, node test, recovery 검사가 Windows에서 돈다. 검증: workflow test의 Red(`ci.yml must run on darwin-arm64, linux-x64 and windows-x64 runners`), 그 뒤 Windows에서 workflow test와 build, recipe, event, stand-in node test의 Green. 다른 node test와 CI는 실행을 기다린다.
 - S329-4: Windows에서 frame을 GDI와 Uniscribe로 width × 4 × height byte를 page 크기로 올림한 paging file 기반 section에 그리고, inline image를 Windows Imaging Component로 decode하며, system fixed-pitch font는 Consolas이고, image envelope은 section의 handle을 `{"kind":"section","handle":<value>}`로 가리킨다. 검증: frame도 font도 만들지 않던 S329-1 frame의 Red, Windows에서 frame test 42 중 42와 library의 frame test의 Green.
 - S329-3: Windows 에서 persistent service 는 named pipe `\\.\pipe\soksak-service-<executable-name>-<pid>` 에서 listen 한다. 이 pipe 는 그 user 만 열 수 있고, remote client 를 거부하며, 두 번째 서비스가 그 이름을 가질 수 없다. 서비스는 console control event 에서 멈춘다. 검증: `not implemented on windows` 응답의 Red, Windows 에서 library test 118 중 118 의 Green.
