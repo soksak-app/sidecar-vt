@@ -26,7 +26,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FILE_WRITE_DATA, FileRenameInfoEx, GetFileInformationByHandle,
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, OPEN_ALWAYS, OPEN_EXISTING,
-    READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx, WRITE_DAC,
+    READ_CONTROL, SYNCHRONIZE, SetFileInformationByHandle, UnlockFileEx, WRITE_DAC, WRITE_OWNER,
 };
 use windows::Win32::System::IO::OVERLAPPED;
 use windows::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
@@ -115,30 +115,77 @@ pub fn create_private_directory(path: &Path) -> Result<()> {
 /// (`endpoint.json`, `service.lock`, the event files) carry the private list of their own creation, and a file created after
 /// this call inherits the private entry. The protection of the list comes from the control of the descriptor, `P` of its
 /// SDDL, which the system takes with the list, so the folder inherits no entry of its parent.
+///
+/// A private folder is owned by the user of the process, as the folder that a Unix process creates is owned by its user
+/// and chmod 0700 leaves that owner. The owner of a new object on Windows is the default owner of the token of its creator,
+/// which for an elevated administrator is the group of the administrators (BUILTIN\Administrators) and not the user, so
+/// the call also makes the user the owner of a folder that another holds (S332-6). The user of the token may always be
+/// set as an owner.
 pub fn make_private_directory(path: &Path) -> Result<()> {
-    let user = User::current()
-        .and_then(|user| user.text())
-        .map_err(std::io::Error::other)?;
+    let user = User::current().map_err(std::io::Error::other)?;
+    let text = user.text().map_err(std::io::Error::other)?;
+    // The owner is written only when another holds it: the owner of an object may always write its access list, but
+    // WRITE_OWNER needs an entry of the list that allows it, so a folder of the user is opened with WRITE_DAC alone.
+    let (access, information) = if owned_by(path, user.sid())? {
+        (WRITE_DAC.0, DACL_SECURITY_INFORMATION)
+    } else {
+        (
+            WRITE_DAC.0 | WRITE_OWNER.0,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        )
+    };
     // FILE_FLAG_BACKUP_SEMANTICS opens a folder.
     let folder = open_file(
         path,
-        WRITE_DAC.0,
+        access,
         OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS,
         None,
     )?;
-    with_descriptor(&private_directory_access(&user), |descriptor| {
-        // SAFETY: the handle of folder is open with WRITE_DAC, and descriptor is valid during the call.
-        unsafe {
-            SetKernelObjectSecurity(
-                HANDLE(folder.as_raw_handle()),
-                DACL_SECURITY_INFORMATION,
-                descriptor,
-            )
-        }
-        .map_err(|error| io_error(error).to_string())
+    with_descriptor(&private_directory_access(&text), |descriptor| {
+        // SAFETY: the handle of folder is open with the access that information needs, and descriptor is valid during the
+        // call.
+        unsafe { SetKernelObjectSecurity(HANDLE(folder.as_raw_handle()), information, descriptor) }
+            .map_err(|error| io_error(error).to_string())
     })
     .map_err(std::io::Error::other)
+}
+
+/// Whether the owner of the object at path is user, read through a handle of this module that shares read, write and
+/// delete.
+fn owned_by(path: &Path, user: PSID) -> Result<bool> {
+    // FILE_FLAG_BACKUP_SEMANTICS opens a folder as well as a file.
+    let object = open_file(
+        path,
+        READ_CONTROL.0,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        None,
+    )?;
+    let mut owner = PSID::default();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: the handle of object is open with READ_CONTROL; owner points into descriptor, which the call allocates and
+    // LocalFree releases after the last read of owner.
+    unsafe {
+        GetSecurityInfo(
+            HANDLE(object.as_raw_handle()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut descriptor),
+        )
+    }
+    // silent: ok turns the status of GetSecurityInfo into the Result returned on the next line.
+    .ok()
+    .map_err(io_error)?;
+    // EqualSid answers FALSE for two different SIDs, which the crate gives as an error.
+    // SAFETY: both SIDs are valid for the call.
+    let owned = !owner.is_invalid() && unsafe { EqualSid(owner, user) }.is_ok();
+    free_local(descriptor.0).map_err(std::io::Error::other)?;
+    Ok(owned)
 }
 
 /// Why the object at path is not private, read from its owner and its access list: it belongs to another user, or an
