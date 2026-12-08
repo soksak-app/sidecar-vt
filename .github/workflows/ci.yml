@@ -16,11 +16,11 @@ jobs:
       matrix:
         os: [macos-15, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The steps are sh, so each step runs in bash, which Git for Windows brings on the Windows runner. The Makefile needs no
-    # sh: GNU make runs its recipes with the sh that it finds on PATH, and with cmd.exe on a Windows without sh (S331).
-    defaults:
-      run:
-        shell: bash
+    # The steps of Windows run in the default PowerShell of the runner and not in the bash of Git for Windows: the Makefile needs
+    # no sh, and GNU make runs its recipes with cmd.exe on a Windows without sh (S331), so the run is that of a plain Windows.
+    # The MSYS runtime of that bash set the default owner of the token of its process to the user, which make, cargo and the
+    # tests inherited, and that hid a private folder owned by the administrators of an elevated runner (S332-7). The steps of
+    # macOS and Linux run in their default bash.
     steps:
       # A checkout of Windows writes the line ends of Windows, which the checks and the tests read as other text (S329-5).
       - name: Keep the line ends of the repository

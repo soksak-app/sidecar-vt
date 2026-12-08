@@ -54,11 +54,11 @@ test("the checks and the release run on the runner of each release platform", { 
   const ci = read(".github/workflows/ci.yml");
   for (const [file, text] of [["ci.yml", ci], ["release.yml", release]]) {
     assert.match(text, /^ {8}os: \[macos-15, ubuntu-24\.04, windows-latest\]$/m, `${file} must run on darwin-arm64, linux-x64 and windows-x64 runners`);
-    // The steps are bash: each step of each runner runs in bash, which Git for Windows brings, and the Windows runner installs
-    // GNU make, which runs the recipes with the sh that it finds there; the recipes run with cmd.exe as well (S331). A checkout
-    // of Windows writes the line ends of Windows, which the checks and the tests read as other text, so the checkout keeps the
-    // line ends of the repository (S329-5).
-    assert.match(text, /^ {4}defaults:\n {6}run:\n {8}shell: bash$/m, `${file} must run each step in bash`);
+    // The Windows runner installs GNU make, which runs the recipes with cmd.exe when no sh is on PATH (S331), and the steps of
+    // Windows run in its default shell and not in the bash of Git for Windows, whose MSYS runtime changes the token of the
+    // processes that it starts (S332-7). A checkout of Windows writes the line ends of Windows, which the checks and the tests
+    // read as other text, so the checkout keeps the line ends of the repository (S329-5).
+    assert.doesNotMatch(text, /^\s*shell: bash$/m, `${file} must run the steps of Windows without the bash of Git for Windows`);
     assert.match(text, /if: runner\.os == 'Windows'\n {8}run: git config --global core\.autocrlf false\n {6}- uses: actions\/checkout@v4/,
       `${file} must check out the line ends of the repository on Windows`);
     assert.match(text, /if: runner\.os == 'Windows'\n {8}run: choco install make --no-progress -y/, `${file} must install GNU make on Windows`);

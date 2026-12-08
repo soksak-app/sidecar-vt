@@ -1,5 +1,6 @@
 # 변경 기록
 
+- S332-7: CI와 release는 Windows step을 Git for Windows의 bash 대신 PowerShell에서 실행하므로 plain Windows를 검사한다.
 - S332-6: Windows에서 elevated administrator가 만든 folder도 private가 된다: private로 만들 때 user를 owner로도 만든다.
 - S332-1: Windows에서 program의 마지막 출력이 64 KiB를 넘어도 session의 끝 전에 session에 온전히 닿는다.
 - S331: 0.0.56 release run의 검사가 세 runner에서 통과한다: 모든 test target이 Windows에서 compile되고, Windows가 가진 계약의 test는 Windows 형태를, POSIX program이 필요한 test는 이유를 적은 Unix gate를 가진다. CI의 zsh completion step은 compaudit의 답과 무관하게 옳으며, 이 step은 step이 pipefail로 돌자 실패했었다. Makefile은 sh 없는 Windows에서 cmd.exe로 돈다. service는 `messages.register`와 `open`에서 Windows의 absolute path를 받고, Windows에서 등록된 folder의 message와 제거를 보며, 자기 log folder의 line마다 policy watch를 깨우지 않고, Windows에서 file을 POSIX semantics로 replace하므로 replace되는 file의 reader가 shell integration install을 막지 않는다. 검증: 0.0.56 release run과 sh 없는 그 Makefile의 Red, Windows에서 sh 없는 recipe의 Green. lead의 test 실행과 CI는 실행을 기다린다.
