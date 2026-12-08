@@ -8,10 +8,10 @@ mod events_test;
 #[cfg(unix)]
 use std::sync::Arc;
 
+use soksak_sidecar_vt_core::DaemonEvent;
 use soksak_sidecar_vt_core::pty::PtyService;
 #[cfg(unix)]
-use soksak_sidecar_vt_core::{DaemonEvent, LocalSessionPort, SessionPort, ShellRequest};
-#[cfg(unix)]
+use soksak_sidecar_vt_core::{LocalSessionPort, SessionPort, ShellRequest};
 use tokio::time::{Duration, timeout};
 
 /// Runs the tests that use a real PTY one at a time. Each test has its own runtime, so this is an
