@@ -691,6 +691,34 @@ async fn a_repeated_attach_of_the_shown_session_answers_it_as_attached() {
     );
 }
 
+impl Service {
+    /// Reads lines until the process list of `surface` arrives and returns the pid of its foreground program.
+    async fn foreground_pid(&mut self, surface: &str) -> u64 {
+        let line = self
+            .line_where("the process list of the surface", |value| {
+                value["surface"] == surface && value["body"]["event"] == "processes"
+            })
+            .await;
+        line["body"]["foreground"]["pid"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("the process list names no foreground program: {line}"))
+    }
+}
+
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
+#[tokio::test]
+async fn each_attach_sends_the_process_list_of_the_session() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    // cat writes no output, so no output of the session sends the list.
+    let session = service.open_session("o1", "c1", cat_params()).await;
+    assert_eq!(service.attach("t1", "a1", &session).await["attached"], true);
+    let first = service.foreground_pid("t1").await;
+    // A view that starts again on the kept surface attaches again and holds no list.
+    assert_eq!(service.attach("t1", "a2", &session).await["attached"], true);
+    assert_eq!(service.foreground_pid("t1").await, first);
+}
+
 // Unix only: a session runs /bin/cat, which Windows does not have (S331).
 #[cfg(unix)]
 #[tokio::test]

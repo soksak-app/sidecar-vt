@@ -6278,13 +6278,18 @@ async fn surface_task(
                     }
                     SurfaceCommand::Attach { session, registry, own } => {
                         // A repeated attach of the session that this surface shows, such as the attach of a view that starts
-                        // again on a surface that the service kept, answers it as attached and changes nothing.
+                        // again on a surface that the service kept, answers it as attached and changes nothing of the session.
                         if attached && attached_session.as_deref() == Some(session.as_str()) {
                             let response = json!({"surface": surface_id, "body": {"session": session, "attached": true}});
                             if output_tx.reply(response).await.is_err() { return; }
-                            // The view that attaches again holds the primary screen.
+                            // The view that attaches again holds the primary screen and no process list.
                             alternate_sent = Some(AlternateRows::default());
                             if !send_alternate(&surface_id, engine.alternate_rows(), &mut alternate_sent, &output_tx).await { return; }
+                            processes_sent = ProcessesSent::default();
+                            if let Some(sid) = session_id.as_deref()
+                                && !send_processes(&surface_id, session_port.as_ref(), sid, &mut processes_sent, &mut process_watch, &output_tx, &log).await {
+                                    return;
+                                }
                             continue;
                         }
                         if session_id.is_some() {
@@ -6325,6 +6330,13 @@ async fn surface_task(
                                 if !after_end {
                                     alternate_sent = Some(AlternateRows::default());
                                 }
+                                // The view holds no process list of the session: a session that writes no output after the
+                                // attach would otherwise leave the view without its foreground program.
+                                processes_sent = ProcessesSent::default();
+                                if let Some(sid) = session_id.as_deref()
+                                    && !send_processes(&surface_id, session_port.as_ref(), sid, &mut processes_sent, &mut process_watch, &output_tx, &log).await {
+                                        return;
+                                    }
                             }
                             Err(error) => {
                                 let response = json!({"surface": surface_id, "body": {"error": error}});
