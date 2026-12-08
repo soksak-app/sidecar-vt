@@ -6331,8 +6331,8 @@ async fn surface_task(
                                     alternate_sent = Some(AlternateRows::default());
                                 }
                                 // The view holds no process list of the session: a session that writes no output after the
-                                // attach would otherwise leave the view without its foreground program.
-                                processes_sent = ProcessesSent::default();
+                                // attach would otherwise leave the view without its foreground program. The surface held no
+                                // session or an ended one, which leave_ended_session forgot, so no list was sent for this one.
                                 if let Some(sid) = session_id.as_deref()
                                     && !send_processes(&surface_id, session_port.as_ref(), sid, &mut processes_sent, &mut process_watch, &output_tx, &log).await {
                                         return;
