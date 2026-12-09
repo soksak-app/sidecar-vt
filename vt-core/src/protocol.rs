@@ -1535,6 +1535,21 @@ pub(crate) fn parse_env(value: Option<&Value>) -> Result<SessionEnv, String> {
         .as_array()
         .filter(|items| items.iter().all(Value::is_object))
         .ok_or_else(|| "open env must be an array of {name, value} objects".to_string())?;
+    env_items("open", items)
+}
+
+/// Reads the `env` member of an owned-session `env` of the owner: a non-empty array of `{name, value}` objects with the rules of
+/// the `env` of an open, and its refusals name `env env` (docs/spec/vt-core.md#owned-session-operations).
+pub(crate) fn parse_added_env(value: Option<&Value>) -> Result<SessionEnv, String> {
+    let items = value
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty() && items.iter().all(Value::is_object))
+        .ok_or_else(|| "env env must be a non-empty array of {name, value} objects".to_string())?;
+    env_items("env", items)
+}
+
+/// Checks the items of an `env` member of the request `operation`. A refusal names the index and the member, never the value.
+fn env_items(operation: &str, items: &[Value]) -> Result<SessionEnv, String> {
     let mut env = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         let (Some(name), Some(text)) = (
@@ -1542,16 +1557,18 @@ pub(crate) fn parse_env(value: Option<&Value>) -> Result<SessionEnv, String> {
             item.get("value").and_then(Value::as_str),
         ) else {
             return Err(format!(
-                "open env[{index}] must be an object with the text members name and value"
+                "{operation} env[{index}] must be an object with the text members name and value"
             ));
         };
         if name.is_empty() || name.contains('=') || name.contains('\0') {
             return Err(format!(
-                "open env[{index}].name must be a non-empty text without '=' or NUL"
+                "{operation} env[{index}].name must be a non-empty text without '=' or NUL"
             ));
         }
         if text.contains('\0') {
-            return Err(format!("open env[{index}].value must not contain NUL"));
+            return Err(format!(
+                "{operation} env[{index}].value must not contain NUL"
+            ));
         }
         env.push((name.to_string(), text.to_string()));
     }

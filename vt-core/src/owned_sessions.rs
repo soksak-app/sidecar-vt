@@ -10,7 +10,7 @@ use crate::program_status::{MAX_RECORDS, ProgramStatusTracker, program_state};
 use crate::protocol::{
     CursorShape, DEFAULT_FONT_SIZE, DaemonEvent, Dispatch, Engine, EngineEvent, OutputSink,
     Processes, RowScreen, SCREEN_ROWS_COUNT_MAX, SessionEnv, SessionPort, ShellRequest,
-    open_launch, parse_browser, parse_env, screen_text, session_resize,
+    open_launch, parse_added_env, parse_browser, parse_env, screen_text, session_resize,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -216,12 +216,12 @@ pub(crate) struct Attached {
 }
 
 /// Whether a request body is an owned-session request: an `open` with an object `session`, a `resize` or `end` with a
-/// `session`, or an `input`, `paste`, `read` or `watch` with a text `session`.
+/// `session`, or a `start`, `env`, `input`, `paste`, `read` or `watch` with a text `session`.
 pub fn is_request(body: &Value) -> bool {
     match body.get("operation").and_then(Value::as_str) {
         Some("open") => body.get("session").is_some_and(Value::is_object),
         Some("resize" | "end") => body.get("session").is_some(),
-        Some("start") => body.get("session").is_some_and(Value::is_string),
+        Some("start" | "env") => body.get("session").is_some_and(Value::is_string),
         Some("input" | "paste" | "read" | "watch") => {
             body.get("session").is_some_and(Value::is_string)
         }
@@ -278,6 +278,7 @@ pub(crate) async fn answer(
             )
             .await
         }
+        Some("env") => add_env(sessions, owner, body, log).await,
         Some("resize") => resize(sessions, owner, body, log, output).await,
         Some("end") => end(sessions, owner, body, log, output).await,
         Some("input") => write_text(sessions, owner, cids, body, false, log, output).await,
@@ -594,6 +595,42 @@ async fn start(
         // The session stays deferred, so a later start tries again with the same launch.
         entry.pending = Some(request);
         return Err(error);
+    }
+    Ok(json!({"session": session}))
+}
+
+/// Answers an `env` of the owner: the variables join the env of a deferred session that has not started, each replacing a variable
+/// of the same name of the open or an earlier `env`, and the start gives them to the process (docs/spec/vt-core.md#owned-session-operations).
+/// The `env` is checked first, then the session in the order of core, and a refused request changes nothing. The values stay in the
+/// memory of the launch, and no refusal names one.
+async fn add_env(
+    sessions: &Arc<tokio::sync::Mutex<OwnedSessions>>,
+    owner: &str,
+    body: &Value,
+    log: &Events,
+) -> Result<Value, String> {
+    let session = session_member(body)?;
+    let added = parse_added_env(body.get("env"))?;
+    let mut table = sessions.lock().await;
+    let Some(entry) = table.entries.get_mut(&session) else {
+        return Err(format!("session {session} is not open"));
+    };
+    if entry.owner != owner {
+        return Err(format!("surface {owner} does not own session {session}"));
+    }
+    settle(entry, log).await;
+    if entry.ended {
+        return Err(format!("session {session} is not open"));
+    }
+    if !entry.deferred {
+        return Err("session is not deferred".to_string());
+    }
+    let Some(request) = entry.pending.as_mut() else {
+        return Err("session already started".to_string());
+    };
+    for (name, value) in added.0 {
+        request.env.0.retain(|(kept, _)| *kept != name);
+        request.env.0.push((name, value));
     }
     Ok(json!({"session": session}))
 }
