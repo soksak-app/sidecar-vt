@@ -5,7 +5,7 @@
 //! a stop request to a child process outside its console, so the checks of the socket folder after SIGTERM and after a kill
 //! are Unix only, and a service that runs at the end of a check is killed there (S331).
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::channel;
@@ -383,6 +383,166 @@ fn a_terminated_service_removes_its_socket_directory() {
     );
 }
 
+// Unix only: a pipe of Windows has no folder, and it cannot signal a child process with SIGTERM (S331).
+#[cfg(unix)]
+#[test]
+fn sigterm_closes_a_live_session_pty_before_the_service_exits() {
+    use std::os::unix::net::UnixStream;
+
+    let directory = service_dir_with_policy();
+    let logs = directory.0.join("logs");
+    let (mut service, socket) = start_with_logs(&directory.0, &logs);
+    let socket_dir = service.socket_dir.clone().expect("Unix socket directory");
+    let endpoint: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.0.join("endpoint.json")).expect("read endpoint"),
+    )
+    .expect("endpoint JSON");
+    let mut client = UnixStream::connect(&socket).expect("connect to service");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    client
+        .set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))
+        .expect("bound client reads");
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({
+            "operation": "hello",
+            "protocol": 1,
+            "token": endpoint["token"],
+            "client": "sigterm-live-session"
+        })
+    )
+    .expect("send hello");
+    let mut reader = BufReader::new(client.try_clone().expect("clone client"));
+    reader
+        .get_ref()
+        .set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))
+        .expect("bound client reads");
+    let mut reply = String::new();
+    reader.read_line(&mut reply).expect("read hello reply");
+    assert!(reply.contains("\"ok\":true"), "{reply}");
+
+    let owner = "sigterm-live-session";
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({
+            "surface": owner,
+            "root": directory.0,
+            "cids": ["open-1"],
+            "body": {
+                "operation": "open",
+                "session": {"creation": "creation-1"},
+                "size": {"width": 400.0, "height": 200.0, "scale": 2.0},
+                "params": {"shell": "/bin/zsh"},
+                "plugin": "terminal"
+            }
+        })
+    )
+    .expect("request shell session");
+    let mut session_reply = String::new();
+    reader.read_line(&mut session_reply).expect("read session reply");
+    assert!(!session_reply.is_empty(), "service closed before opening the shell");
+    let session_reply: serde_json::Value =
+        serde_json::from_str(&session_reply).expect("session reply JSON");
+    assert!(
+        session_reply["body"]["session"].is_string(),
+        "shell session was not opened: {session_reply}"
+    );
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({
+            "surface": owner,
+            "root": directory.0,
+            "body": {"image": {"configure": {
+                "name": "view", "generation": 1, "raster": 1,
+                "width": 800, "height": 384, "scale": 1.0
+            }}}
+        })
+    )
+    .expect("configure shell session");
+    let event_file = std::fs::read_dir(&logs)
+        .expect("read log directory")
+        .map(|entry| entry.expect("event file entry").path())
+        .find(|path| {
+            path.extension().is_some_and(|extension| extension == "jsonl")
+                && !path.to_string_lossy().ends_with(".debug.jsonl")
+        })
+        .expect("service event file");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let pid = loop {
+        let events = soksak_sidecar_vt_core::events::read_lines(&event_file).expect("read events");
+        if let Some(pid) = events
+            .iter()
+            .find(|event| event["event"] == "sidecar.vt.session_open")
+            .and_then(|event| event["fields"]["pid"].as_u64())
+        {
+            break pid as i32;
+        }
+        if Instant::now() >= deadline {
+            let _ = service.child.kill();
+            let _ = service.child.wait();
+            panic!("session open event records no child pid: {events:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // SAFETY: signal zero only checks whether the session child still exists.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "session child is not alive");
+    drop(reader);
+    drop(client);
+    // Wait for the service to finish the disconnected client's task, leaving the persistent shell alone.
+    let disconnect_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let events = soksak_sidecar_vt_core::events::read_lines(&event_file).expect("read events");
+        if events.iter().any(|event| {
+            event["event"] == "sidecar.vt.client_disconnect"
+                && event["fields"]["owner"] == owner
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < disconnect_deadline,
+            "client disconnect was not recorded: {events:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: signal zero only checks whether the detached session child still exists.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "detached session child is not alive");
+    let ended = ended_on_request(&mut service.child);
+    if !ended {
+        let _ = service.child.kill();
+        let _ = service.child.wait();
+    }
+    // SAFETY: signal zero only checks whether the session child still exists.
+    let child_alive = unsafe { libc::kill(pid, 0) } == 0;
+    if child_alive {
+        // SAFETY: the test owns this PTY child and must not leave it behind on a red run.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    let events_file = std::fs::read_dir(&logs)
+        .expect("read log directory")
+        .map(|entry| entry.expect("event file entry").path())
+        .find(|path| {
+            path.extension().is_some_and(|extension| extension == "jsonl")
+                && !path.to_string_lossy().ends_with(".debug.jsonl")
+        })
+        .expect("service event file");
+    let events = soksak_sidecar_vt_core::events::read_lines(&events_file).expect("read events");
+    let hung_up = events.iter().any(|event| {
+        event["event"] == "sidecar.vt.kill"
+            && event["fields"]["target"] == "child"
+            && event["fields"]["id"] == pid
+            && event["fields"]["signal"] == "SIGHUP"
+    });
+    assert!(hung_up, "service did not send SIGHUP to session child {pid}: {events:?}");
+    assert!(ended, "the service did not end after SIGTERM");
+    assert!(!child_alive, "session child {pid} survived service SIGTERM");
+    assert!(!directory.0.join("endpoint.json").exists(), "endpoint remains");
+    assert!(!socket_dir.exists(), "socket directory remains");
+    assert_eq!(stop_reason(&logs), "SIGTERM");
+}
+
 // Unix only: a pipe of Windows has no folder that a killed service leaves (S331).
 #[cfg(unix)]
 #[test]
@@ -438,6 +598,10 @@ fn stop_reason(logs: &Path) -> String {
     let files: Vec<_> = std::fs::read_dir(logs)
         .expect("read the log folder")
         .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            path.extension().is_some_and(|extension| extension == "jsonl")
+                && !path.to_string_lossy().ends_with(".debug.jsonl")
+        })
         .collect();
     assert_eq!(files.len(), 1, "{files:?}");
     let events = soksak_sidecar_vt_core::events::read_lines(&files[0]).expect("read the events");

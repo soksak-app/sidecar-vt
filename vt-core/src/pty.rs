@@ -778,6 +778,22 @@ impl PtyService {
         kill_result
     }
 
+    /// Closes every PTY session before the owning service exits.
+    pub fn close_all(&self) -> Result<(), String> {
+        let ids = self.sessions().keys().cloned().collect::<Vec<_>>();
+        let mut errors = Vec::new();
+        for session_id in ids {
+            if let Err(error) = self.close(&session_id) {
+                errors.push(format!("session {session_id}: {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
     pub fn close_owner(&self, owner: &str) -> Result<(), String> {
         let ids = self
             .sessions()

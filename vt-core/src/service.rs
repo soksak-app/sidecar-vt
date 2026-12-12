@@ -350,15 +350,17 @@ pub async fn serve_persistent(
         &serde_json::json!({"role": "vt-core"}),
     );
     let service = Arc::new(crate::pty::PtyService::new(log.clone()));
+    let service_on_stop = Arc::clone(&service);
     let registry = PersistentRegistry::new();
     let mut clients = JoinSet::new();
     let mut had_client = false;
     loop {
         tokio::select! {
-            // On a termination request, the loop ends so the endpoint and socket directory are
-            // cleaned up. The session shell ends when its PTY closes.
+            // On a termination request, close every session PTY before the service returns; closing it hangs up its shell.
             request = termination.requested() => {
                 record_stop(&log, request, clients.len());
+                service_on_stop.close_all()?;
+                clients.abort_all();
                 return Ok(());
             }
             accepted = listener.accept() => {
