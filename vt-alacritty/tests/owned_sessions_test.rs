@@ -2321,6 +2321,160 @@ async fn no_record_holds_a_value_of_the_env_of_an_open() {
     assert!(records > 0, "the policy stored no record");
 }
 
+/// The `env` of the owner adds variables to a deferred session before its start: a variable of the same name replaces the one of
+/// the open, the start gives the process every variable, an `env` after the start is refused, and no reply and no record holds a
+/// value (docs/spec/vt-core.md#owned-session-operations).
+// Unix only: a session runs a /bin/sh script, which Windows does not have (S331).
+#[cfg(unix)]
+#[tokio::test]
+async fn the_env_of_the_owner_reaches_the_process_of_a_deferred_session_at_its_start() {
+    let folder = tempfile::tempdir().expect("create the folder of the events");
+    let policy = folder.path().join("log-policy.json");
+    std::fs::write(
+        &policy,
+        json!({"schema": 1, "classes": {"lifecycle": "debug", "input": "debug", "call": "debug", "io": "debug", "frame": "debug"}}).to_string(),
+    )
+    .expect("write the policy file");
+    let logs = folder.path().join("logs");
+    let (mut service, events) =
+        start_service_with(PersistentRegistry::new(), "o1", &logs, Some(policy), None);
+    service
+        .send(
+            "o1",
+            "c1",
+            deferred_body(
+                "k1",
+                shell_params("printf \"<$SOUL_TOKEN|$SOUL_KEPT|$SOUL_ADDED>\"; exec cat"),
+                json!([{"name": "SOUL_TOKEN", "value": "open-value"}, {"name": "SOUL_KEPT", "value": "kept"}]),
+            ),
+        )
+        .await;
+    let session = service.reply("c1").await["session"]
+        .as_str()
+        .expect("the deferred open names a session")
+        .to_string();
+    let added = json!([{"name": "SOUL_TOKEN", "value": "secret-of-env"}, {"name": "SOUL_ADDED", "value": "added"}]);
+    service
+        .send(
+            "o2",
+            "v0",
+            json!({"operation": "env", "session": session, "env": added}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("v0").await,
+        json!({"error": format!("surface o2 does not own session {session}")})
+    );
+    service
+        .send(
+            "o1",
+            "v1",
+            json!({"operation": "env", "session": session, "env": added}),
+        )
+        .await;
+    assert_eq!(service.reply("v1").await, json!({"session": session}));
+    service
+        .send(
+            "o1",
+            "s1",
+            json!({"operation": "start", "session": session}),
+        )
+        .await;
+    assert_eq!(service.reply("s1").await, json!({"session": session}));
+    let read = service
+        .read_until("o1", &session, "<secret-of-env|kept|added>")
+        .await;
+    assert!(
+        read.to_string().contains("<secret-of-env|kept|added>"),
+        "the program did not receive the variables of the env: {read}"
+    );
+    service
+        .send(
+            "o1",
+            "v2",
+            json!({"operation": "env", "session": session, "env": added}),
+        )
+        .await;
+    assert_eq!(
+        service.reply("v2").await,
+        json!({"error": "session already started"})
+    );
+    events.flush().expect("flush the events");
+    let mut requests = 0;
+    for file in std::fs::read_dir(&logs)
+        .expect("read the folder of the events")
+        .flatten()
+    {
+        let text = std::fs::read_to_string(file.path()).expect("read a file of the events");
+        requests += text
+            .lines()
+            .filter(|line| line.contains("sidecar.vt.request") && line.contains("\"env\""))
+            .count();
+        assert!(
+            !text.contains("secret-of-env"),
+            "a record holds a value of the env: {}",
+            file.path().display()
+        );
+    }
+    assert!(requests > 0, "the policy stored no request of the env");
+}
+
+/// An `env` of another form is refused before its session, and then a session that is not open or was not deferred, in the order
+/// of core; no refusal names a value (docs/spec/vt-core.md#owned-session-operations).
+// Unix only: a session runs /bin/cat, which Windows does not have (S331).
+#[cfg(unix)]
+#[tokio::test]
+async fn an_env_is_refused_in_the_order_of_core_without_naming_a_value() {
+    let mut service = start_service(PersistentRegistry::new(), "o1");
+    let running = service.open_session("o1", "c1", cat_params()).await;
+    let form = "env env must be a non-empty array of {name, value} objects";
+    let valid = json!([{"name": "A", "value": "secret-value"}]);
+    for (index, (session, env, error)) in [
+        ("owned-missing", None, form.to_string()),
+        ("owned-missing", Some(json!("A=secret")), form.to_string()),
+        ("owned-missing", Some(json!([])), form.to_string()),
+        ("owned-missing", Some(json!(["secret"])), form.to_string()),
+        (
+            "owned-missing",
+            Some(json!([{"name": "A"}])),
+            "env env[0] must be an object with the text members name and value".to_string(),
+        ),
+        (
+            "owned-missing",
+            Some(json!([{"name": "A=B", "value": "secret-value"}])),
+            "env env[0].name must be a non-empty text without '=' or NUL".to_string(),
+        ),
+        (
+            "owned-missing",
+            Some(json!([{"name": "A", "value": "secret\u{0}value"}])),
+            "env env[0].value must not contain NUL".to_string(),
+        ),
+        (
+            "owned-missing",
+            Some(valid.clone()),
+            "session owned-missing is not open".to_string(),
+        ),
+        (
+            running.as_str(),
+            Some(valid.clone()),
+            "session is not deferred".to_string(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut body = json!({"operation": "env", "session": session});
+        if let Some(env) = env {
+            body["env"] = env;
+        }
+        let cid = format!("v{index}");
+        service.send("o1", &cid, body).await;
+        let reply = service.reply(&cid).await;
+        assert_eq!(reply, json!({"error": error}), "env case {index}");
+        assert!(!reply.to_string().contains("secret"), "{reply}");
+    }
+}
+
 impl Service {
     /// Sends a `watch` of `session` with `enabled` from `owner` and returns the reply body.
     async fn watch(&mut self, owner: &str, cid: &str, session: &str, enabled: Value) -> Value {
