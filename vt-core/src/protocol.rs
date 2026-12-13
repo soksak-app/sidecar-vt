@@ -1613,6 +1613,11 @@ pub trait SessionPort: Send + Sync {
     fn child_reaped(&self, _session_id: &str) -> Result<bool, String> {
         Err("child queries are not supported".to_string())
     }
+    /// Whether the session ended, by the reaping of its child or by its close, which can close the master before the reaping. A
+    /// port without closes of its own answers with the reaping.
+    fn session_ended(&self, session_id: &str) -> Result<bool, String> {
+        self.child_reaped(session_id)
+    }
 }
 
 /// Envelope of a message received from the host
@@ -2667,9 +2672,9 @@ async fn send_processes(
                 }
             }
             // The I/O task closes the master after the reaping of the child and before it sends the last output of the session,
-            // so a read after that output fails while the session ends: it reports nothing, and the list stays that of the last
-            // read (docs/spec/vt-core.md#ended-surface).
-            Err(_) if session_port.child_reaped(session_id) == Ok(true) => return true,
+            // and the close of the owner closes it before the reaping, so a read fails while the session ends: it reports
+            // nothing, and the list stays that of the last read (docs/spec/vt-core.md#ended-surface).
+            Err(_) if session_port.session_ended(session_id) == Ok(true) => return true,
             Err(reason) => {
                 sent.list = None;
                 if sent.failure.as_deref() != Some(reason.as_str()) {
@@ -8884,6 +8889,10 @@ impl SessionPort for LocalSessionPort {
 
     fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
         self.service.child_reaped(session_id)
+    }
+
+    fn session_ended(&self, session_id: &str) -> Result<bool, String> {
+        self.service.session_ended(session_id)
     }
 
     async fn get_events(&self) -> mpsc::Receiver<DaemonEvent> {

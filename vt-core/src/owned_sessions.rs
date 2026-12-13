@@ -1087,6 +1087,9 @@ impl SessionPort for AttachedPort {
     fn child_reaped(&self, session_id: &str) -> Result<bool, String> {
         self.port.child_reaped(session_id)
     }
+    fn session_ended(&self, session_id: &str) -> Result<bool, String> {
+        self.port.session_ended(session_id)
+    }
 }
 
 /// The plain text of a row of cells, as `screen_text` reads the rows of the viewport.

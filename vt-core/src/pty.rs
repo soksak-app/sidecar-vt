@@ -804,6 +804,20 @@ impl PtyService {
         Ok(reaped)
     }
 
+    /// Whether the session ended: its close began, its child was reaped, or its entry left the service. The close of a session
+    /// whose program ignores the hangup closes the master before the reaping, so a read that finds the master closed or no
+    /// session reads true here, and is no failure (docs/spec/vt-core.md#ended-surface).
+    pub fn session_ended(&self, session_id: &str) -> Result<bool, String> {
+        let Ok(session) = self.session(session_id) else {
+            return Ok(true);
+        };
+        if *session.recover(&session.closed, "closed") {
+            return Ok(true);
+        }
+        let reaped = session.recover(&session.child, "child").reaped.is_some();
+        Ok(reaped)
+    }
+
     pub fn process_id(&self, session_id: &str) -> Result<u32, String> {
         let session = self.session(session_id)?;
         let process_id = session.recover(&session.child, "child").child.process_id();

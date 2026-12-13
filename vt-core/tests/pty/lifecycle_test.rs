@@ -854,7 +854,9 @@ async fn a_session_that_its_owner_closes_is_ended_before_its_child_is_reaped() {
     let session_id = service
         .open("/bin/sh", &["-c".into(), script.into()], None, 80, 24, tx)
         .expect("PTY setup failed; environmental PTY errors must fail this test");
-    rx.recv().await.expect("the program writes READY after its trap");
+    rx.recv()
+        .await
+        .expect("the program writes READY after its trap");
     assert_eq!(service.session_ended(&session_id), Ok(false));
     let (closing, closed) = (service.clone(), session_id.clone());
     let close = std::thread::spawn(move || closing.close(&closed));
@@ -868,7 +870,10 @@ async fn a_session_that_its_owner_closes_is_ended_before_its_child_is_reaped() {
         std::thread::yield_now();
     }
     close.join().unwrap().unwrap();
-    assert!(ended_unreaped, "the close was not answered before the reaping");
+    assert!(
+        ended_unreaped,
+        "the close was not answered before the reaping"
+    );
     assert_eq!(service.session_ended(&session_id), Ok(true));
 }
 
