@@ -841,6 +841,37 @@ async fn the_reaping_of_the_child_is_answered_before_its_end_reaches_the_consume
     );
 }
 
+/// A program that ignores the hangup is not reaped while the close of its session waits for it and after the master closed, so the end
+/// of the session is answered from the start of its close, and after its entry left the service.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_its_owner_closes_is_ended_before_its_child_is_reaped() {
+    let _test_lock = crate::platform::pty::native_pty_test_lock();
+    let events = crate::events::test_support::TestEvents::new();
+    let service = std::sync::Arc::new(PtyService::new(events.handle()));
+    let (tx, mut rx) = crate::pty::output_channel();
+    let script = "trap '' HUP; echo READY; while :; do sleep 1; done";
+    let session_id = service
+        .open("/bin/sh", &["-c".into(), script.into()], None, 80, 24, tx)
+        .expect("PTY setup failed; environmental PTY errors must fail this test");
+    rx.recv().await.expect("the program writes READY after its trap");
+    assert_eq!(service.session_ended(&session_id), Ok(false));
+    let (closing, closed) = (service.clone(), session_id.clone());
+    let close = std::thread::spawn(move || closing.close(&closed));
+    let mut ended_unreaped = false;
+    while !close.is_finished() {
+        if service.child_reaped(&session_id) == Ok(false)
+            && service.session_ended(&session_id) == Ok(true)
+        {
+            ended_unreaped = true;
+        }
+        std::thread::yield_now();
+    }
+    close.join().unwrap().unwrap();
+    assert!(ended_unreaped, "the close was not answered before the reaping");
+    assert_eq!(service.session_ended(&session_id), Ok(true));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn output_that_the_consumer_reads_is_not_dropped() {
     let _test_lock = crate::platform::pty::native_pty_test_lock();
